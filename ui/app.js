@@ -637,7 +637,7 @@ function renderManualConfigCard(d) {
 
       <label class="checkbox-row">
         <input type="checkbox" name="autoFallbackReply" ${cfg.autoFallbackReply ? 'checked' : ''} />
-        开启自动兜底回复（Agent 未显式调用 MCP 回复时，自动从对话记录转发结果到 QQ）
+        自动同步 Antigravity 最终回复原文到 QQ（推荐开启，确保两端聊天框内容完全一致）
       </label>
 
       <label class="checkbox-row">

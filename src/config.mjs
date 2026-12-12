@@ -54,7 +54,7 @@ export const DEFAULT_CONFIG = {
     projectId: '',
     conversationTitlePrefix: '[QQ] ',
     autoFallbackReply: true,
-    pollIntervalMs: 1500,
+    pollIntervalMs: 800,
     maxWaitMs: 240000,
     availableModels: DEFAULT_MODELS,
   },

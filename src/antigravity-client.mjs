@@ -209,17 +209,21 @@ export class AntigravityClient {
   }
 
   /**
-   * Read the latest assistant text reply after the last USER_INPUT step in transcript.jsonl.
+   * Read the latest assistant chat message (PLANNER_RESPONSE) after the last USER_INPUT
+   * step in transcript.jsonl (falling back to transcript_full.jsonl if content was truncated).
+   * Never returns GENERIC tool-result records so QQ always mirrors Antigravity's exact chat text.
    */
   readLatestAssistantReply(conversationId, minStepIndex = -1) {
-    const transcriptPath = path.join(
+    const logsDir = path.join(
       this.appDataDir,
       'brain',
       conversationId,
       '.system_generated',
-      'logs',
-      'transcript.jsonl'
+      'logs'
     );
+    const transcriptPath = path.join(logsDir, 'transcript.jsonl');
+    const fullTranscriptPath = path.join(logsDir, 'transcript_full.jsonl');
+
     if (!fs.existsSync(transcriptPath)) {
       return null;
     }
@@ -243,16 +247,39 @@ export class AntigravityClient {
       }
     }
 
-    // Collect the latest non-empty MODEL text content after lastUserStep
+    // Find the latest non-empty MODEL PLANNER_RESPONSE after lastUserStep
     for (let i = records.length - 1; i >= 0; i -= 1) {
       const rec = records[i];
       const stepIndex = typeof rec.step_index === 'number' ? rec.step_index : -1;
       if (stepIndex <= lastUserStep) break;
       if (
         rec.source === 'MODEL' &&
+        rec.type === 'PLANNER_RESPONSE' &&
         typeof rec.content === 'string' &&
         rec.content.trim().length > 0
       ) {
+        const truncated =
+          Array.isArray(rec.truncated_fields) && rec.truncated_fields.includes('content');
+        if (truncated && fs.existsSync(fullTranscriptPath)) {
+          try {
+            const fullLines = fs
+              .readFileSync(fullTranscriptPath, 'utf8')
+              .split(/\r?\n/)
+              .filter(Boolean);
+            for (let j = fullLines.length - 1; j >= 0; j -= 1) {
+              const fullRec = JSON.parse(fullLines[j]);
+              if (
+                fullRec.step_index === rec.step_index &&
+                typeof fullRec.content === 'string' &&
+                fullRec.content.trim().length > 0
+              ) {
+                return fullRec.content.trim();
+              }
+            }
+          } catch {
+            // Fallback to compact transcript content below
+          }
+        }
         return rec.content.trim();
       }
     }

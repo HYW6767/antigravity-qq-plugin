@@ -74,7 +74,7 @@ const TOOLS = [
   {
     name: 'qq_reply_message',
     description:
-      'Send a text message to a QQ C2C user via the local QQ Bridge sidecar (respects reply aggregation window, max reply chars -> .md file conversion, and cross-session push setting).',
+      'Proactively send a text message to a QQ C2C user (use ONLY for mid-task progress updates during long tasks or cross-session notifications from desktop conversations; normal final replies in a QQ conversation are automatically mirrored from your final Antigravity chat response).',
     inputSchema: {
       type: 'object',
       properties: {

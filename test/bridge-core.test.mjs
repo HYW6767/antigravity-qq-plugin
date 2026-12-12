@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { AntigravityClient } from '../src/antigravity-client.mjs';
 import { QQBridgeCore } from '../src/bridge-core.mjs';
 import { DEFAULT_CONFIG } from '../src/config.mjs';
 import { StateStore } from '../src/state-store.mjs';
@@ -350,4 +351,41 @@ test('skips auto-fallback reply if MCP already replied to the msg_id', async () 
   assert.equal(store.hasRepliedToMsg('msg-mcp-1'), true);
   assert.equal(sentMessages.length, 1);
   assert.equal(sentMessages[0].content, 'MCP 主动发送的回复');
+});
+
+test('AntigravityClient.readLatestAssistantReply mirrors exact PLANNER_RESPONSE and reads full transcript when truncated', () => {
+  const appDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-transcript-test-'));
+  const convId = 'conv-mirror-1';
+  const logsDir = path.join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+
+  // Compact transcript: USER_INPUT -> PLANNER_RESPONSE -> GENERIC tool output -> truncated PLANNER_RESPONSE
+  const compactLines = [
+    JSON.stringify({ step_index: 0, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '你好' }),
+    JSON.stringify({ step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', content: '第一句中间输出' }),
+    JSON.stringify({ step_index: 2, source: 'MODEL', type: 'GENERIC', content: 'RAW TOOL OUTPUT SHOULD BE IGNORED' }),
+    JSON.stringify({
+      step_index: 3,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '截断版本...',
+      truncated_fields: ['content'],
+    }),
+    JSON.stringify({ step_index: 4, source: 'MODEL', type: 'GENERIC', content: 'TRAILING GENERIC OUTPUT' }),
+  ];
+  fs.writeFileSync(path.join(logsDir, 'transcript.jsonl'), compactLines.join('\n') + '\n', 'utf8');
+
+  const fullLines = [
+    JSON.stringify({
+      step_index: 3,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '这是完整的最终回复正文，与 Antigravity 聊天框完全一致。',
+    }),
+  ];
+  fs.writeFileSync(path.join(logsDir, 'transcript_full.jsonl'), fullLines.join('\n') + '\n', 'utf8');
+
+  const client = new AntigravityClient({ appDataDir });
+  const reply = client.readLatestAssistantReply(convId, -1);
+  assert.equal(reply, '这是完整的最终回复正文，与 Antigravity 聊天框完全一致。');
 });
