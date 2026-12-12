@@ -190,8 +190,8 @@ test('supports 2-minute one-tap owner claim and auto-closes claim window immedia
   assert.equal(r2.reason, 'unauthorized');
 });
 
-test('supports /new [标题], default fixed project, /current, and /cancel', async () => {
-  const { bridge, sentMessages, createdConversations, cancelledIds } = makeDeps();
+test('supports /new [标题], default fixed project, and /current', async () => {
+  const { bridge, sentMessages, createdConversations } = makeDeps();
 
   // /new with explicit title creates conversation in default project
   await bridge.handleDispatchEvent({
@@ -214,16 +214,6 @@ test('supports /new [标题], default fixed project, /current, and /cancel', asy
   });
   assert.match(sentMessages.at(-1).content, /修复登录页/);
   assert.match(sentMessages.at(-1).content, /proj-default/);
-
-  // /cancel requests cancellation on active conversation
-  await bridge.handleDispatchEvent({
-    op: 0,
-    t: 'C2C_MESSAGE_CREATE',
-    id: 'evt-can-1',
-    d: { id: 'm3', content: '/cancel', author: { user_openid: 'OPENID_OWNER' } },
-  });
-  assert.equal(cancelledIds.length, 1);
-  assert.match(sentMessages.at(-1).content, /已中断/);
 
   // /new without title clears session so next chat auto-generates title
   await bridge.handleDispatchEvent({
@@ -308,7 +298,7 @@ test('supports /list, /list all, folder entry, quoted /switch <编号>, and cros
   );
 });
 
-test('supports /model (list, by index, by name) and /model 等级 <等级>', async () => {
+test('supports /model (list, by index, by name, and custom model ID)', async () => {
   const { bridge, store, sentMessages } = makeDeps();
 
   await bridge.handleDispatchEvent({
@@ -329,15 +319,14 @@ test('supports /model (list, by index, by name) and /model 等级 <等级>', asy
   });
   assert.equal(store.getSession('OPENID_OWNER').model, 'pro');
 
-  // Switch reasoning level
+  // Switch by explicit model ID
   await bridge.handleDispatchEvent({
     op: 0,
     t: 'C2C_MESSAGE_CREATE',
     id: 'evt-m3',
-    d: { id: 'mm3', content: '/model 等级 高', author: { user_openid: 'OPENID_OWNER' } },
+    d: { id: 'mm3', content: '/model gemini-3.8-flash-high', author: { user_openid: 'OPENID_OWNER' } },
   });
-  assert.equal(store.getSession('OPENID_OWNER').reasoningLevel, 'high');
-  assert.match(sentMessages.at(-1).content, /高 \(high\)/);
+  assert.equal(store.getSession('OPENID_OWNER').model, 'gemini-3.8-flash-high');
 });
 
 test('skips auto-fallback reply if MCP already replied to the msg_id', async () => {

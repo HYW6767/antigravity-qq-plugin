@@ -10,7 +10,6 @@ import {
   DEFAULT_CHANNEL_CONTEXT_PROMPT,
   DEFAULT_SESSION_FOLDER_PATH,
   loadConfig,
-  PERMISSION_PRESETS,
   PLUGIN_ROOT,
   saveConfig,
   validateConfig,
@@ -166,10 +165,7 @@ const TOOLS = [
         allowedOpenIds: { type: 'array', items: { type: 'string' } },
         allowAllWhenEmpty: { type: 'boolean' },
         defaultModel: { type: 'string' },
-        defaultReasoningLevel: { type: 'string' },
-        projectId: { type: 'string' },
         autoFallbackReply: { type: 'boolean' },
-        permissionPreset: { type: 'string' },
         allowOtherSessionsPush: { type: 'boolean' },
         attachmentMergeWindowMs: { type: 'number' },
         autoProcessAttachmentsOnTimeout: { type: 'boolean' },
@@ -405,7 +401,6 @@ async function buildDashboardData() {
     configPath,
     dataDir,
     validationErrors,
-    permissionPresets: PERMISSION_PRESETS,
     defaultChannelContextPrompt: DEFAULT_CHANNEL_CONTEXT_PROMPT,
     defaultSessionFolderPath: DEFAULT_SESSION_FOLDER_PATH,
     antigravityProjects: listAntigravityProjects({ includeSidecars: false }),
@@ -424,13 +419,8 @@ async function buildDashboardData() {
       allowedOpenIds: config.security.allowedOpenIds || [],
       allowAllWhenEmpty: Boolean(config.security.allowAllWhenEmpty),
       defaultModel: config.antigravity.defaultModel || 'flash',
-      defaultReasoningLevel: config.antigravity.defaultReasoningLevel || 'medium',
-      projectId: isHiddenSidecarProject(config.antigravity.projectId)
-        ? ''
-        : config.antigravity.projectId || '',
       autoFallbackReply: Boolean(config.antigravity.autoFallbackReply),
       ipcPort: config.ipc.port,
-      permissionPreset: config.permissions?.preset || 'turbo',
       allowOtherSessionsPush: config.behavior?.allowOtherSessionsPush !== false,
       attachmentMergeWindowMs:
         typeof config.behavior?.attachmentMergeWindowMs === 'number'
@@ -483,7 +473,6 @@ export async function handleToolCall(name, args = {}) {
     const dashboard = await buildDashboardData();
     const summaryText = [
       `QQ Bridge Console (${dashboard.config.mode} mode)`,
-      `Preset: ${dashboard.config.permissionPreset}`,
       `Sidecar: ${dashboard.sidecar.running ? 'running' : 'offline'}`,
       `Allowlist: ${dashboard.config.allowedOpenIds.length}`,
       `Sessions: ${Object.keys(dashboard.sessions || {}).length}`,
@@ -496,7 +485,6 @@ export async function handleToolCall(name, args = {}) {
 
   if (name === 'qq_app_save_config') {
     const next = structuredClone(config);
-    if (!next.permissions) next.permissions = { preset: 'turbo' };
     if (!next.behavior) next.behavior = {};
 
     if (typeof args.appId === 'string') next.qq.appId = args.appId.trim();
@@ -527,19 +515,8 @@ export async function handleToolCall(name, args = {}) {
     if (typeof args.defaultModel === 'string' && args.defaultModel.trim()) {
       next.antigravity.defaultModel = args.defaultModel.trim();
     }
-    if (typeof args.defaultReasoningLevel === 'string' && args.defaultReasoningLevel.trim()) {
-      next.antigravity.defaultReasoningLevel = args.defaultReasoningLevel.trim();
-    }
-    if (typeof args.projectId === 'string') {
-      next.antigravity.projectId = args.projectId.trim();
-    }
     if (typeof args.autoFallbackReply === 'boolean') {
       next.antigravity.autoFallbackReply = args.autoFallbackReply;
-    }
-
-    // Permissions
-    if (typeof args.permissionPreset === 'string' && args.permissionPreset.trim()) {
-      next.permissions.preset = args.permissionPreset.trim();
     }
 
     // Behavior (all hot-reloaded live!)

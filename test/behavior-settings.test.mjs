@@ -19,7 +19,6 @@ function makeBridge(configPatch = {}) {
   const config = structuredClone(DEFAULT_CONFIG);
   config.security.allowedOpenIds = ['OWNER_1'];
   config.antigravity.autoFallbackReply = false;
-  if (configPatch.permissions) Object.assign(config.permissions, configPatch.permissions);
   if (configPatch.behavior) Object.assign(config.behavior, configPatch.behavior);
 
   const qqApi = {
@@ -59,52 +58,6 @@ function makeBridge(configPatch = {}) {
 
   return { bridge, store, config, sentText, sentFiles, created, followUps, tmpDir };
 }
-
-test('permission preset locks on first turn and hot-reload only affects subsequent new sessions', async () => {
-  const { bridge, store, config, created, followUps } = makeBridge({
-    permissions: { preset: 'turbo' },
-  });
-
-  // First turn locks session at 'turbo'
-  await bridge.handleDispatchEvent({
-    op: 0,
-    t: 'C2C_MESSAGE_CREATE',
-    id: 'p1',
-    d: { id: 'm1', content: '第一句', author: { user_openid: 'OWNER_1' } },
-  });
-  assert.equal(created[0].profile, 'turbo');
-  assert.equal(store.getSession('OWNER_1').lockedPermissionPreset, 'turbo');
-
-  // Hot-reload permission preset to 'ask' (profile='default')
-  const updated = structuredClone(config);
-  updated.permissions.preset = 'ask';
-  bridge.reloadConfig(updated);
-
-  // Existing session stays locked at 'turbo'
-  await bridge.handleDispatchEvent({
-    op: 0,
-    t: 'C2C_MESSAGE_CREATE',
-    id: 'p2',
-    d: { id: 'm2', content: '第二句', author: { user_openid: 'OWNER_1' } },
-  });
-  assert.match(followUps[0].content, /permission=turbo/);
-
-  // New session picks up 'ask' (profile='default')
-  await bridge.handleDispatchEvent({
-    op: 0,
-    t: 'C2C_MESSAGE_CREATE',
-    id: 'p3',
-    d: { id: 'm3', content: '/new', author: { user_openid: 'OWNER_1' } },
-  });
-  await bridge.handleDispatchEvent({
-    op: 0,
-    t: 'C2C_MESSAGE_CREATE',
-    id: 'p4',
-    d: { id: 'm4', content: '新对话第一句', author: { user_openid: 'OWNER_1' } },
-  });
-  assert.equal(created[1].profile, 'default');
-  assert.equal(store.getSession('OWNER_1').lockedPermissionPreset, 'ask');
-});
 
 test('allowOtherSessionsPush controls whether non-QQ sessions can push to QQ', async () => {
   const { bridge, store, config, sentText } = makeBridge({

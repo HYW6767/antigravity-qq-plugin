@@ -85,18 +85,15 @@ export class AntigravityClient {
   /**
    * Create a new Antigravity conversation and submit the initial prompt.
    * Prefers ConversationService/CreateConversation, falls back to agentapi CLI.
-   * When `profile` (permission preset) is specified and CLI is preferred/fallback,
-   * passes `--profile=<profile>`.
    */
   async createConversation({
     prompt,
     model = 'flash',
     title,
     projectId,
-    profile,
     tags = ['qq-bridge'],
   }) {
-    if (this.hasLocalServer && !profile) {
+    if (this.hasLocalServer) {
       const payload = {
         model,
         tags,
@@ -111,30 +108,9 @@ export class AntigravityClient {
       }
     }
 
-    if (this.hasLocalServer && profile) {
-      // Try ConversationService with tags recording permission preset, or agentapi --profile
-      const payload = {
-        model,
-        tags: [...new Set([...tags, `preset:${profile}`])],
-      };
-      if (prompt) payload.prompt = [{ text: prompt }];
-      if (title) payload.title = title;
-      if (projectId) payload.projectId = projectId;
-      try {
-        const data = await this._callConversationService('CreateConversation', payload);
-        const id = data?.conversation?.id;
-        if (id) {
-          return { conversationId: id, conversation: data.conversation };
-        }
-      } catch {
-        // Fallback to agentapi CLI with --profile
-      }
-    }
-
     const args = ['new-conversation'];
     if (model) args.push(`--model=${model}`);
     if (title) args.push(`--title=${title}`);
-    if (profile) args.push(`--profile=${profile}`);
     args.push('--', prompt || ' ');
 
     const { cmd, args: fullArgs } = resolveAgentApiInvocation(args);
@@ -180,21 +156,6 @@ export class AntigravityClient {
     if (Array.isArray(tags) && tags.length > 0) payload.tags = tags;
     const data = await this._callConversationService('ListConversations', payload);
     return Array.isArray(data?.conversations) ? data.conversations : [];
-  }
-
-  /**
-   * Attempt to cancel a running conversation if the local server supports it.
-   */
-  async cancelConversation(conversationId) {
-    if (!this.hasLocalServer) {
-      return { ok: false, reason: 'no_local_server' };
-    }
-    try {
-      await this._callConversationService('CancelConversation', { conversationId });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, reason: err.message };
-    }
   }
 
   /**

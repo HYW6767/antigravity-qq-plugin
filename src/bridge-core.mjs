@@ -9,7 +9,6 @@ import {
   DEFAULT_CHANNEL_CONTEXT_PROMPT,
   DEFAULT_MODELS,
   DEFAULT_SESSION_FOLDER_PATH,
-  PERMISSION_PRESETS,
   saveConfig,
 } from './config.mjs';
 import { splitMessageChunks } from './qq-api.mjs';
@@ -21,41 +20,16 @@ export const HELP_TEXT = [
   '/list all        列出全部会话夹，回复编号或名字进入',
   '/switch <编号>   切换（引用列表消息再回编号，编号不会过期）',
   '/switch <id>     按列表行尾那个 6 位 id 切换，例如 /switch e716f0',
-  '/model <名字>    查看或切换模型（名字、编号或 id）',
-  '/model 等级 <等级>  切换当前模型的推理等级',
+  '/model <名字>    查看或切换模型（名字、编号或完整模型 id）',
   '/current         显示当前对话',
-  '/cancel          中断当前任务',
   '/help            显示本帮助',
 ].join('\n');
-
-const REASONING_LEVEL_MAP = new Map([
-  ['low', { id: 'low', label: '低 (low)' }],
-  ['低', { id: 'low', label: '低 (low)' }],
-  ['medium', { id: 'medium', label: '中 (medium)' }],
-  ['中', { id: 'medium', label: '中 (medium)' }],
-  ['默认', { id: 'medium', label: '中 (medium)' }],
-  ['default', { id: 'medium', label: '中 (medium)' }],
-  ['high', { id: 'high', label: '高 (high)' }],
-  ['高', { id: 'high', label: '高 (high)' }],
-]);
 
 export function toShortId(conversationId) {
   return String(conversationId || '')
     .replace(/-/g, '')
     .slice(0, 6)
     .toLowerCase();
-}
-
-export function resolvePermissionPreset(presetId) {
-  const id = String(presetId || 'turbo').trim();
-  return (
-    PERMISSION_PRESETS.find((p) => p.id === id) || {
-      id,
-      name: id,
-      profile: id,
-      description: '自定义权限预设',
-    }
-  );
 }
 
 export function inferQQFileType(filePathOrName = '') {
@@ -79,19 +53,6 @@ function getConversationFolder(conv) {
     return getProjectDisplayName(conv.metadata.projectId);
   }
   return conv?.annotations?.conversationGroupId || '默认工作区';
-}
-
-function summarizeToolArgs(toolName, args = {}) {
-  if (!args || typeof args !== 'object') return '';
-  if (args.CommandLine) return `命令：${String(args.CommandLine).slice(0, 260)}`;
-  if (args.Path) return `路径：${String(args.Path)}`;
-  if (args.TargetFile) return `文件：${String(args.TargetFile)}`;
-  try {
-    const json = JSON.stringify(args);
-    return json.length > 260 ? `${json.slice(0, 260)}…` : json;
-  } catch {
-    return '';
-  }
 }
 
 function formatRunState(runState) {
@@ -144,12 +105,8 @@ export class QQBridgeCore {
       updatedAt: new Date().toISOString(),
     };
 
-    this.activeControllers = new Map(); // openid -> AbortController
     this.pendingAttachments = new Map(); // openid -> { attachments: [], lastMsgId, timer }
-    this.replyBuffers = new Map(); // openid -> { parts: [], msgId, timer, resolvers: [] }
-    this.pendingApprovals = new Map(); // openid -> Array<{ seq, conversationId, toolName, resolve, timer }>
-    this.sessionAllowedTools = new Map(); // conversationId -> Set<toolName>
-    this.approvalSeq = 0;
+    this.replyBuffers = new Map(); // openid -> { parts: [], msgId, timer, waiters: [] }
 
     this._loadPersistedLogs();
     this._recordLog('info', 'sys', 'startup', null, `QQ Bridge 已启动 (mode=${config.qq.mode})`);
@@ -170,8 +127,7 @@ export class QQBridgeCore {
         .filter(Boolean)
         .slice(-200);
       for (const line of lines) {
-        const entry = JSON.parse(line);
-        this.recentLogs.push(entry);
+        this.recentLogs.push(JSON.parse(line));
       }
     } catch {
       // Ignore corrupt diagnostics log
@@ -231,18 +187,18 @@ export class QQBridgeCore {
   }
 
   /**
-   * Hot-reload permissions, behavior, allowlist, and model settings immediately
-   * without restarting the sidecar.
+   * Hot-reload behavior, allowlist, and model settings immediately without restarting.
    */
   reloadConfig(nextConfig) {
     if (!nextConfig) return;
     this.config = nextConfig;
+    const b = this.getBehavior();
     this._recordLog(
       'info',
       'sys',
       'config_reloaded',
       null,
-      `配置已热更新（跨会话推送=${this.getBehavior().allowOtherSessionsPush ? '开' : '关'}，附件合并=${this.getBehavior().attachmentMergeWindowMs}ms，字数上限=${this.getBehavior().maxReplyChars}）`
+      `配置已热更新（跨会话推送=${b.allowOtherSessionsPush ? '开' : '关'}，附件合并=${b.attachmentMergeWindowMs}ms，字数上限=${b.maxReplyChars}）`
     );
   }
 
@@ -251,11 +207,15 @@ export class QQBridgeCore {
     return {
       allowOtherSessionsPush: b.allowOtherSessionsPush !== false,
       attachmentMergeWindowMs:
-        typeof b.attachmentMergeWindowMs === 'number' ? Math.max(0, b.attachmentMergeWindowMs) : 10000,
+        typeof b.attachmentMergeWindowMs === 'number'
+          ? Math.max(0, b.attachmentMergeWindowMs)
+          : 10000,
       autoProcessAttachmentsOnTimeout: b.autoProcessAttachmentsOnTimeout !== false,
       maxReplyChars: typeof b.maxReplyChars === 'number' ? Math.max(0, b.maxReplyChars) : 1500,
       replyAggregateSilenceMs:
-        typeof b.replyAggregateSilenceMs === 'number' ? Math.max(0, b.replyAggregateSilenceMs) : 1500,
+        typeof b.replyAggregateSilenceMs === 'number'
+          ? Math.max(0, b.replyAggregateSilenceMs)
+          : 1500,
       channelContextPrompt:
         typeof b.channelContextPrompt === 'string' && b.channelContextPrompt.trim().length > 0
           ? b.channelContextPrompt
@@ -263,10 +223,6 @@ export class QQBridgeCore {
       sessionFolderPath:
         String(b.sessionFolderPath || '').trim() || DEFAULT_SESSION_FOLDER_PATH,
     };
-  }
-
-  getPermissionPreset() {
-    return resolvePermissionPreset(this.config.permissions?.preset || 'turbo');
   }
 
   /**
@@ -314,150 +270,6 @@ export class QQBridgeCore {
     return '默认工作区';
   }
 
-  /**
-   * Called by PreToolUse hook via /ipc/approval-request when a QQ session needs
-   * interactive permission confirmation on the user's phone.
-   */
-  async requestToolApproval({ conversationId, toolCall, cwd = '', timeoutMs = 150_000 }) {
-    const toolName = String(toolCall?.name || 'unknown_tool');
-    const sessions = Object.entries(this.store.listSessions());
-    const matched = sessions.find(([, s]) => s && s.conversationId === conversationId);
-    if (!matched) {
-      return { decision: 'ask', reason: '未匹配到对应的 QQ 会话' };
-    }
-    const [openid, session] = matched;
-
-    const allowedSet = this.sessionAllowedTools.get(conversationId);
-    if (allowedSet && allowedSet.has(toolName)) {
-      this._recordLog('info', 'sys', 'approval_auto_session', openid, `本会话已记住放行 ${toolName}`);
-      return { decision: 'allow', reason: `已在 QQ 手机端设置本会话总是允许 ${toolName}` };
-    }
-
-    this.approvalSeq += 1;
-    const seq = this.approvalSeq;
-    const summary = summarizeToolArgs(toolName, toolCall?.args);
-
-    const promptLines = [
-      `⚠️ 权限确认请求 (#${seq})`,
-      `工具：${toolName}`,
-      summary ? summary : null,
-      cwd ? `目录：${cwd}` : null,
-      '',
-      '请在 2 分钟内回复：',
-      'y 或 允许 — 仅本次放行',
-      'a 或 总是允许 — 本会话放行此类工具',
-      'n 或 拒绝 — 拒绝执行',
-    ].filter((l) => l !== null);
-
-    try {
-      await this.sendReply({
-        openid,
-        msgId: session.lastMsgId,
-        forceText: true,
-        content: promptLines.join('\n'),
-      });
-      this._recordLog('info', 'out', 'approval_pushed', openid, `已推送权限确认 (#${seq})：${toolName}`);
-    } catch (err) {
-      this._recordLog('error', 'out', 'approval_push_failed', openid, `推送权限确认失败：${err.message}`);
-      return { decision: 'ask', reason: `推送确认到 QQ 失败：${err.message}` };
-    }
-
-    return new Promise((resolve) => {
-      const queue = this.pendingApprovals.get(openid) || [];
-      const item = {
-        seq,
-        conversationId,
-        toolName,
-        resolve: null,
-        timer: null,
-      };
-
-      const finish = (decisionObj) => {
-        if (item.timer) clearTimeout(item.timer);
-        const cur = this.pendingApprovals.get(openid) || [];
-        const remaining = cur.filter((x) => x.seq !== seq);
-        if (remaining.length > 0) this.pendingApprovals.set(openid, remaining);
-        else this.pendingApprovals.delete(openid);
-        resolve(decisionObj);
-      };
-
-      item.resolve = finish;
-      item.timer = setTimeout(() => {
-        this._recordLog('warn', 'sys', 'approval_timeout', openid, `权限确认 (#${seq}) 超时，回退至电脑端`);
-        Promise.resolve(
-          this.sendReply({
-            openid,
-            msgId: this.store.getSession(openid)?.lastMsgId,
-            forceText: true,
-            content: `⏱️ 权限确认 (#${seq}) 超时，已回退到电脑端确认。`,
-          })
-        ).catch(() => {});
-        finish({ decision: 'ask', reason: 'QQ 手机端确认超时，回退到电脑端确认' });
-      }, timeoutMs);
-
-      queue.push(item);
-      this.pendingApprovals.set(openid, queue);
-    });
-  }
-
-  async _tryHandleApprovalReply({ openid, msgId, rawContent }) {
-    const queue = this.pendingApprovals.get(openid);
-    if (!queue || queue.length === 0) return null;
-
-    const match = rawContent.match(
-      /^(y|yes|允许|同意|通过|确认|放行|a|always|总是允许|本次会话允许|n|no|拒绝|不同意|取消)(?:\s+#?(\d+))?$/i
-    );
-    if (!match) return null;
-
-    const word = match[1].toLowerCase();
-    const explicitSeq = match[2] ? Number(match[2]) : null;
-    const item = explicitSeq ? queue.find((x) => x.seq === explicitSeq) : queue[0];
-    if (!item) return null;
-
-    // Refresh lastMsgId so subsequent agent reply has a fresh passive reply token
-    this.store.setSession(openid, { lastMsgId: msgId });
-
-    if (['a', 'always', '总是允许', '本次会话允许'].includes(word)) {
-      let set = this.sessionAllowedTools.get(item.conversationId);
-      if (!set) {
-        set = new Set();
-        this.sessionAllowedTools.set(item.conversationId, set);
-      }
-      set.add(item.toolName);
-      this._recordLog('info', 'in', 'approval_always', openid, `QQ 手机端总是允许 ${item.toolName} (#${item.seq})`);
-      await this.sendReply({
-        openid,
-        msgId,
-        forceText: true,
-        content: `✅ 已允许并记住本会话放行 ${item.toolName} (#${item.seq})。`,
-      });
-      item.resolve({ decision: 'allow', reason: '已在 QQ 手机端选择本会话总是允许' });
-      return { handled: true, command: 'approval_reply', decision: 'allow', always: true };
-    }
-
-    if (['y', 'yes', '允许', '同意', '通过', '确认', '放行'].includes(word)) {
-      this._recordLog('info', 'in', 'approval_allow', openid, `QQ 手机端允许 ${item.toolName} (#${item.seq})`);
-      await this.sendReply({
-        openid,
-        msgId,
-        forceText: true,
-        content: `✅ 已允许执行 ${item.toolName} (#${item.seq})。`,
-      });
-      item.resolve({ decision: 'allow', reason: '已在 QQ 手机端确认放行' });
-      return { handled: true, command: 'approval_reply', decision: 'allow' };
-    }
-
-    this._recordLog('info', 'in', 'approval_deny', openid, `QQ 手机端拒绝 ${item.toolName} (#${item.seq})`);
-    await this.sendReply({
-      openid,
-      msgId,
-      forceText: true,
-      content: `❌ 已拒绝执行 ${item.toolName} (#${item.seq})。`,
-    });
-    item.resolve({ decision: 'deny', reason: '用户在 QQ 手机端拒绝了该操作' });
-    return { handled: true, command: 'approval_reply', decision: 'deny' };
-  }
-
   getAvailableModels() {
     const configured = this.config.antigravity?.availableModels;
     if (Array.isArray(configured) && configured.length > 0) {
@@ -482,7 +294,6 @@ export class QQBridgeCore {
     let targetOpenId = String(openid || '').trim();
 
     if (!targetOpenId) {
-      // Allow PC sessions to push without specifying openid if a default owner exists
       const sessions = Object.entries(this.store.listSessions());
       if (sessions.length > 0) {
         sessions.sort((a, b) =>
@@ -523,8 +334,12 @@ export class QQBridgeCore {
 
     const { maxReplyChars } = this.getBehavior();
 
-    // Send as .md file when exceeding maxReplyChars (0 = unlimited)
-    if (!forceText && maxReplyChars > 0 && text.length > maxReplyChars && typeof this.qqApi.sendC2CFile === 'function') {
+    if (
+      !forceText &&
+      maxReplyChars > 0 &&
+      text.length > maxReplyChars &&
+      typeof this.qqApi.sendC2CFile === 'function'
+    ) {
       const fileName = `reply-${Date.now()}.md`;
       if (this.dataDir) {
         try {
@@ -563,11 +378,9 @@ export class QQBridgeCore {
           openid,
           `发送 .md 文件失败，回退为文本分段发送：${err.message}`
         );
-        // Fallback to chunked text below so user never loses output
       }
     }
 
-    // If maxReplyChars === 0 (unlimited), send without artificial truncation
     const chunks =
       maxReplyChars === 0 ? [text] : splitMessageChunks(text, Math.max(200, maxReplyChars), 5);
     let sent = 0;
@@ -601,8 +414,7 @@ export class QQBridgeCore {
   }
 
   /**
-   * Enqueue a reply through the reply aggregation silence window
-   * (`behavior.replyAggregateSilenceMs`). Used for agent/MCP replies.
+   * Enqueue a reply through the reply aggregation silence window.
    */
   async enqueueAggregatedReply({ openid, content, msgId, callerConversationId }) {
     const auth = this.resolveAndAuthorizePush({ openid, callerConversationId });
@@ -615,7 +427,6 @@ export class QQBridgeCore {
 
     const effectiveMsgId = msgId || this.store.getSession(targetOpenId)?.lastMsgId;
     if (effectiveMsgId) {
-      // Mark immediately so auto-fallback won't race during aggregation window
       this.store.markMsgReplied(effectiveMsgId);
     }
 
@@ -686,7 +497,6 @@ export class QQBridgeCore {
     const targetOpenId = auth.openid;
     const effectiveMsgId = msgId || this.store.getSession(targetOpenId)?.lastMsgId;
 
-    // Flush any pending aggregated text first to preserve ordering
     if (this.replyBuffers.has(targetOpenId)) {
       await this._flushReplyBuffer(targetOpenId);
     }
@@ -784,7 +594,7 @@ export class QQBridgeCore {
       `收到私聊：${rawContent ? rawContent.slice(0, 60) : '[纯附件]'}${attachments.length > 0 ? `（含 ${attachments.length} 个附件）` : ''}`
     );
 
-    // Pairing command: /pair <CODE> (allowed even before user is in allowlist)
+    // Pairing command: /pair <CODE>
     if (rawContent && /^\/pair\s+\S+/i.test(rawContent)) {
       const code = rawContent.replace(/^\/pair\s+/i, '').trim();
       const res = this.store.completePairing(code, openid);
@@ -800,7 +610,7 @@ export class QQBridgeCore {
             }
           }
         }
-        this._recordLog('info', 'sys', 'pairing_ok', openid, `扫码配对成功并加入白名单`);
+        this._recordLog('info', 'sys', 'pairing_ok', openid, `配对成功并加入白名单`);
         await this.sendReply({
           openid,
           msgId,
@@ -813,13 +623,12 @@ export class QQBridgeCore {
         openid,
         msgId,
         forceText: true,
-        content: `配对失败（${res.reason === 'expired' ? '配对码已过期' : '配对码无效'}），请在电脑 Antigravity 的 QQ Bridge 控制台重新生成二维码。`,
+        content: `配对失败（${res.reason === 'expired' ? '配对码已过期' : '配对码无效'}），请在电脑 Antigravity 的 QQ Bridge 控制台重新开启绑定窗口。`,
       });
       return { handled: true, command: '/pair', paired: false };
     }
 
-    // One-tap 2-minute owner claim window: any single C2C message automatically
-    // binds the sender as whitelisted owner and closes the claim window immediately.
+    // One-tap 2-minute owner claim window
     if (!this.isAuthorized(openid)) {
       const claimRes = this.store.tryClaimOwner(openid);
       if (claimRes.ok) {
@@ -852,7 +661,7 @@ export class QQBridgeCore {
         openid,
         msgId,
         forceText: true,
-        content: `你的 QQ user_openid：\n${openid}\n\n请将其填入 config.json 的 security.allowedOpenIds 中（或使用控制台扫码配对）。`,
+        content: `你的 QQ user_openid：\n${openid}\n\n请将其填入 config.json 的 security.allowedOpenIds 中（或在控制台使用一键认主绑定）。`,
       });
       return { handled: true, command: '/whoami' };
     }
@@ -867,33 +676,24 @@ export class QQBridgeCore {
           openid,
           msgId,
           forceText: true,
-          content: `当前尚未配置白名单（allowedOpenIds 为空）。\n你的 user_openid 为：${openid}\n请在电脑上将该 OpenID 加入白名单，或在控制台使用扫码配对。`,
+          content: `当前尚未配置白名单（allowedOpenIds 为空）。\n你的 user_openid 为：${openid}\n请在电脑上将该 OpenID 加入白名单，或在控制台开启一键认主绑定。`,
         });
       }
       return { ignored: true, reason: 'unauthorized', openid };
     }
 
-    // Handle pure-attachment messages through the attachment merge window
+    // Pure-attachment messages go through the attachment merge window
     if (!rawContent && attachments.length > 0) {
       return this._handleAttachmentOnlyMessage({ openid, msgId, attachments });
     }
 
-    // Handle pending permission approval replies from mobile QQ (y/允许, a/总是允许, n/拒绝)
-    const approvalHandled = await this._tryHandleApprovalReply({ openid, msgId, rawContent });
-    if (approvalHandled) {
-      return approvalHandled;
-    }
-
-    // Slash commands (execute immediately without consuming attachment buffer unless normal chat)
+    // Built-in slash commands
     if (rawContent === '/help') {
       await this.sendReply({ openid, msgId, forceText: true, content: HELP_TEXT });
       return { handled: true, command: '/help' };
     }
     if (rawContent === '/current' || rawContent === '/status') {
       return this._handleCurrent({ openid, msgId });
-    }
-    if (rawContent === '/cancel') {
-      return this._handleCancel({ openid, msgId });
     }
     if (rawContent === '/list' || /^\/list\s+all$/i.test(rawContent)) {
       const showAll = /^\/list\s+all$/i.test(rawContent);
@@ -1057,9 +857,6 @@ export class QQBridgeCore {
     const projectLabel = targetProject.name;
     const session = this.store.getSession(openid);
     const model = session?.model || this.config.antigravity.defaultModel || 'flash';
-    const reasoningLevel =
-      session?.reasoningLevel || this.config.antigravity.defaultReasoningLevel || 'medium';
-    const preset = this.getPermissionPreset();
 
     if (title) {
       if (this.antigravity.hasLocalServer) {
@@ -1069,7 +866,6 @@ export class QQBridgeCore {
             model,
             title,
             projectId: defaultProjectId || undefined,
-            profile: preset.profile,
             tags: ['qq-bridge', 'c2c'],
           });
           const convId = created.conversationId;
@@ -1078,8 +874,6 @@ export class QQBridgeCore {
             title,
             projectId: projectLabel,
             model,
-            reasoningLevel,
-            lockedPermissionPreset: null, // locks when first turn starts
             pendingTitle: null,
           });
           this._recordLog(
@@ -1105,7 +899,6 @@ export class QQBridgeCore {
         conversationId: null,
         title: null,
         projectId: projectLabel,
-        lockedPermissionPreset: null,
         pendingTitle: title,
       });
       await this.sendReply({
@@ -1121,7 +914,6 @@ export class QQBridgeCore {
       conversationId: null,
       title: null,
       projectId: projectLabel,
-      lockedPermissionPreset: null,
       pendingTitle: null,
     });
     await this.sendReply({
@@ -1136,12 +928,6 @@ export class QQBridgeCore {
   async _handleCurrent({ openid, msgId }) {
     const session = this.store.getSession(openid);
     const model = session?.model || this.config.antigravity.defaultModel || 'flash';
-    const reasoningLevel =
-      session?.reasoningLevel || this.config.antigravity.defaultReasoningLevel || 'medium';
-    const preset = resolvePermissionPreset(
-      session?.lockedPermissionPreset || this.config.permissions?.preset || 'turbo'
-    );
-    const presetStatus = session?.lockedPermissionPreset ? `${preset.name}（已锁定）` : `${preset.name}（首回合锁定）`;
     const defaultProject = this.getDefaultProjectLabel();
 
     let runState = 'N/A';
@@ -1166,55 +952,9 @@ export class QQBridgeCore {
       `- 所属项目：${projectName}`,
       `- 运行状态：${runState}`,
       `- 当前模型：${model}`,
-      `- 推理等级：${reasoningLevel}`,
     ];
     await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
     return { handled: true, command: '/current' };
-  }
-
-  async _handleCancel({ openid, msgId }) {
-    const session = this.store.getSession(openid);
-    const controller = this.activeControllers.get(openid);
-    if (controller) {
-      controller.abort();
-      this.activeControllers.delete(openid);
-    }
-
-    // Reject any pending mobile permission approvals immediately so hook unblocks
-    const pendingList = this.pendingApprovals.get(openid);
-    if (pendingList && pendingList.length > 0) {
-      for (const item of [...pendingList]) {
-        item.resolve({ decision: 'deny', reason: '用户执行了 /cancel 中断任务' });
-      }
-    }
-
-    if (!session?.conversationId) {
-      await this.sendReply({
-        openid,
-        msgId,
-        forceText: true,
-        content: '当前没有正在进行的对话任务。',
-      });
-      return { handled: true, command: '/cancel', cancelled: false };
-    }
-
-    const res = await this.antigravity.cancelConversation(session.conversationId);
-    this._recordLog(
-      'info',
-      'sys',
-      'cancel',
-      openid,
-      `中断任务 ${toShortId(session.conversationId)} (rpcOk=${res.ok})`
-    );
-    await this.sendReply({
-      openid,
-      msgId,
-      forceText: true,
-      content: res.ok
-        ? `已中断当前对话任务（${toShortId(session.conversationId)}）。`
-        : `已停止本机等待并向对话 ${toShortId(session.conversationId)} 发送中断请求。`,
-    });
-    return { handled: true, command: '/cancel', cancelled: true };
   }
 
   async _handleList({ openid, msgId, showAll }) {
@@ -1404,7 +1144,6 @@ export class QQBridgeCore {
         conversationId: picked.id,
         title: picked.title,
         projectId: picked.projectId || '默认工作区',
-        lockedPermissionPreset: null, // adopted session locks on its first QQ turn
         pendingTitle: null,
       });
       this._recordLog('info', 'sys', 'switch', openid, `切换会话 -> ${picked.shortId}`);
@@ -1458,7 +1197,6 @@ export class QQBridgeCore {
       conversationId: matched.id,
       title: matched.title,
       projectId: matched.projectId || '默认工作区',
-      lockedPermissionPreset: null,
       pendingTitle: null,
     });
     this._recordLog('info', 'sys', 'switch', openid, `切换会话 -> ${matched.shortId}`);
@@ -1475,48 +1213,17 @@ export class QQBridgeCore {
     const models = this.getAvailableModels();
     const session = this.store.getSession(openid);
     const currentModel = session?.model || this.config.antigravity.defaultModel || 'flash';
-    const currentLevel =
-      session?.reasoningLevel || this.config.antigravity.defaultReasoningLevel || 'medium';
 
     if (!arg) {
-      const lines = [
-        `当前模型：${currentModel}`,
-        `当前推理等级：${currentLevel}`,
-        '',
-        '可选模型：',
-      ];
+      const lines = [`当前模型：${currentModel}`, '', '可选模型档位：'];
       models.forEach((m, idx) => {
         const mark = m.id === currentModel ? ' [当前]' : '';
         lines.push(`${idx + 1}. ${m.name} (${m.id})${mark}`);
       });
       lines.push('');
-      lines.push('切换模型：/model <编号|名字|id>');
-      lines.push('切换推理等级：/model 等级 <低|中|高|low|medium|high>');
+      lines.push('切换模型：/model <编号|名字|完整模型id>');
       await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
       return { handled: true, command: '/model' };
-    }
-
-    const levelMatch = arg.match(/^(?:等级|level)\s+(.+)$/i);
-    if (levelMatch) {
-      const rawLevel = levelMatch[1].trim().toLowerCase();
-      const mapped = REASONING_LEVEL_MAP.get(rawLevel);
-      if (!mapped) {
-        await this.sendReply({
-          openid,
-          msgId,
-          forceText: true,
-          content: `不支持的推理等级「${levelMatch[1].trim()}」。可选：低(low)、中(medium)、高(high)。`,
-        });
-        return { handled: true, command: '/model 等级', ok: false };
-      }
-      this.store.setSession(openid, { reasoningLevel: mapped.id });
-      await this.sendReply({
-        openid,
-        msgId,
-        forceText: true,
-        content: `已将当前模型（${currentModel}）的推理等级切换为：${mapped.label}`,
-      });
-      return { handled: true, command: '/model 等级', reasoningLevel: mapped.id };
     }
 
     let targetModelId = arg;
@@ -1562,15 +1269,9 @@ export class QQBridgeCore {
     const behavior = this.getBehavior();
     const session = this.store.getSession(openid);
     const model = session?.model || this.config.antigravity.defaultModel || 'flash';
-    const reasoningLevel =
-      session?.reasoningLevel || this.config.antigravity.defaultReasoningLevel || 'medium';
     const targetProject = this.resolveTargetProject();
     const defaultProjectId = targetProject.id || '';
     const projectLabel = targetProject.name;
-
-    // Permission preset locks on the session's first turn
-    const lockedPresetId = session?.lockedPermissionPreset || this.getPermissionPreset().id;
-    const preset = resolvePermissionPreset(lockedPresetId);
 
     let conversationId = session?.conversationId || null;
     let title = session?.title || null;
@@ -1578,7 +1279,7 @@ export class QQBridgeCore {
 
     const promptSections = [
       behavior.channelContextPrompt,
-      `[QQ私聊消息 | openid=${openid} | msg_id=${msgId} | reasoning=${reasoningLevel} | permission=${preset.id}${behavior.sessionFolderPath ? ` | workspace=${behavior.sessionFolderPath}` : ''}]`,
+      `[QQ私聊消息 | openid=${openid} | msg_id=${msgId}${behavior.sessionFolderPath ? ` | workspace=${behavior.sessionFolderPath}` : ''}]`,
     ];
     if (attachments.length > 0) {
       promptSections.push(formatAttachmentsBlock(attachments));
@@ -1607,7 +1308,6 @@ export class QQBridgeCore {
           model,
           title,
           projectId: defaultProjectId || undefined,
-          profile: preset.profile,
           tags: ['qq-bridge', 'c2c'],
         });
         conversationId = created.conversationId;
@@ -1618,8 +1318,6 @@ export class QQBridgeCore {
         title,
         projectId,
         model,
-        reasoningLevel,
-        lockedPermissionPreset: preset.id,
         pendingTitle: null,
         lastMsgId: msgId,
       });
@@ -1628,7 +1326,7 @@ export class QQBridgeCore {
         'sys',
         'dispatch',
         openid,
-        `投递至对话 ${toShortId(conversationId)}（模型=${model}/${reasoningLevel}，权限=${preset.id}）`
+        `投递至对话 ${toShortId(conversationId)}（模型=${model}）`
       );
     } catch (err) {
       this._recordLog('error', 'sys', 'dispatch_failed', openid, `投递失败：${err.message}`);
@@ -1643,39 +1341,26 @@ export class QQBridgeCore {
     }
 
     if (this.config.antigravity.autoFallbackReply) {
-      const controller = new AbortController();
-      this.activeControllers.set(openid, controller);
-      try {
-        const waitRes = await this.antigravity.waitUntilIdle(conversationId, {
-          pollIntervalMs: this.config.antigravity.pollIntervalMs,
-          maxWaitMs: this.config.antigravity.maxWaitMs,
-          signal: controller.signal,
-        });
+      const waitRes = await this.antigravity.waitUntilIdle(conversationId, {
+        pollIntervalMs: this.config.antigravity.pollIntervalMs,
+        maxWaitMs: this.config.antigravity.maxWaitMs,
+      });
 
-        if (waitRes.aborted) {
-          return { handled: true, conversationId, aborted: true };
-        }
-
-        if (!this.store.hasRepliedToMsg(msgId)) {
-          const replyText = this.antigravity.readLatestAssistantReply(
-            conversationId,
-            baselineStep
-          );
-          if (replyText) {
-            await this.sendReply({ openid, msgId, content: replyText });
-          } else if (waitRes.timedOut) {
-            await this.sendReply({
-              openid,
-              msgId,
-              forceText: true,
-              content:
-                'Antigravity 仍在处理该任务（耗时较长）。你可以在电脑上的 Antigravity 查看实时进度，或发送 /current 查询、/cancel 中断。',
-            });
-          }
-        }
-      } finally {
-        if (this.activeControllers.get(openid) === controller) {
-          this.activeControllers.delete(openid);
+      if (!this.store.hasRepliedToMsg(msgId)) {
+        const replyText = this.antigravity.readLatestAssistantReply(
+          conversationId,
+          baselineStep
+        );
+        if (replyText) {
+          await this.sendReply({ openid, msgId, content: replyText });
+        } else if (waitRes.timedOut) {
+          await this.sendReply({
+            openid,
+            msgId,
+            forceText: true,
+            content:
+              'Antigravity 仍在处理该任务（耗时较长）。你可以在电脑上的 Antigravity 查看实时进度，或发送 /current 查询。',
+          });
         }
       }
     }

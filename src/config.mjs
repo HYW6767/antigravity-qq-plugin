@@ -17,33 +17,6 @@ export const DEFAULT_SESSION_FOLDER_PATH = path.join(
   'qq-workspace'
 );
 
-export const PERMISSION_PRESETS = [
-  {
-    id: 'turbo',
-    name: '极速（默认）',
-    profile: 'turbo',
-    description: 'Antigravity 执行命令时不再询问，避免任务停在电脑端等待确认。',
-  },
-  {
-    id: 'auto',
-    name: '智能自动',
-    profile: 'auto',
-    description: '常规操作自动放行，高风险操作再弹出确认。',
-  },
-  {
-    id: 'ask',
-    name: '询问确认（可弹提示）',
-    profile: 'default',
-    description: '执行命令前弹出权限提示，适合验证权限提示回流到手机。',
-  },
-  {
-    id: 'readonly',
-    name: '只读安全',
-    profile: 'readonly',
-    description: '仅允许查看和分析，禁止修改文件或执行写入命令。',
-  },
-];
-
 export const DEFAULT_MODELS = [
   { id: 'flash', name: 'Flash（均衡快速）', aliases: ['flash', '快速', '均衡'] },
   { id: 'pro', name: 'Pro（深度推理）', aliases: ['pro', '专业', '深度'] },
@@ -67,9 +40,6 @@ export const DEFAULT_CONFIG = {
     allowedOpenIds: [],
     allowAllWhenEmpty: false,
   },
-  permissions: {
-    preset: 'turbo', // 'turbo' | 'auto' | 'ask' | 'readonly'
-  },
   behavior: {
     allowOtherSessionsPush: true,
     attachmentMergeWindowMs: 10000,
@@ -81,7 +51,6 @@ export const DEFAULT_CONFIG = {
   },
   antigravity: {
     defaultModel: 'flash',
-    defaultReasoningLevel: 'medium', // 'low' | 'medium' | 'high'
     projectId: '',
     conversationTitlePrefix: '[QQ] ',
     autoFallbackReply: true,

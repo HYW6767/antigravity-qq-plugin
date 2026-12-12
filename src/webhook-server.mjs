@@ -228,27 +228,6 @@ export function createIpcServer({ bridge, configPath, onReloadConfig, logger = c
       return sendJson(res, 200, { ok: true, openid });
     }
 
-    if (req.method === 'POST' && urlPath === '/ipc/approval-request') {
-      let body;
-      try {
-        const raw = await readRawBody(req);
-        body = JSON.parse(raw.toString('utf8'));
-      } catch {
-        return sendJson(res, 400, { error: 'Invalid JSON body' });
-      }
-      const { conversationId, toolCall, cwd } = body || {};
-      if (!conversationId || !toolCall) {
-        return sendJson(res, 400, { error: 'conversationId and toolCall are required' });
-      }
-      try {
-        const decision = await bridge.requestToolApproval({ conversationId, toolCall, cwd });
-        return sendJson(res, 200, decision);
-      } catch (err) {
-        logger.error('[qq-bridge] IPC approval-request failed:', err);
-        return sendJson(res, 500, { decision: 'ask', reason: err.message });
-      }
-    }
-
     if (req.method === 'POST' && urlPath === '/ipc/pairing/start') {
       let body = {};
       try {

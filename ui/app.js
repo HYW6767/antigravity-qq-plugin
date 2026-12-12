@@ -310,8 +310,6 @@ async function handleSaveConfig(e) {
     allowedOpenIds: current.allowedOpenIds || [],
     allowAllWhenEmpty: fd.get('allowAllWhenEmpty') === 'on',
     defaultModel: String(fd.get('defaultModel') || 'flash').trim(),
-    defaultReasoningLevel: String(fd.get('defaultReasoningLevel') || 'medium').trim(),
-    projectId: String(fd.get('projectId') || '').trim(),
     autoFallbackReply: fd.get('autoFallbackReply') === 'on',
   };
 
@@ -607,19 +605,11 @@ function renderManualConfigCard(d) {
           </select>
         </div>
         <div class="field">
-          <label for="defaultModel">默认模型</label>
+          <label for="defaultModel">默认模型档位</label>
           <select id="defaultModel" name="defaultModel" class="select">
             <option value="flash" ${cfg.defaultModel === 'flash' ? 'selected' : ''}>flash（快速均衡）</option>
             <option value="pro" ${cfg.defaultModel === 'pro' ? 'selected' : ''}>pro（深度推理）</option>
             <option value="flash_lite" ${cfg.defaultModel === 'flash_lite' ? 'selected' : ''}>flash_lite（极速轻量）</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="defaultReasoningLevel">默认推理等级</label>
-          <select id="defaultReasoningLevel" name="defaultReasoningLevel" class="select">
-            <option value="low" ${cfg.defaultReasoningLevel === 'low' ? 'selected' : ''}>低 (low)</option>
-            <option value="medium" ${cfg.defaultReasoningLevel === 'medium' ? 'selected' : ''}>中 (medium)</option>
-            <option value="high" ${cfg.defaultReasoningLevel === 'high' ? 'selected' : ''}>高 (high)</option>
           </select>
         </div>
       </div>
@@ -644,13 +634,6 @@ function renderManualConfigCard(d) {
           ? `<div class="code-box mono">本机回调地址：${esc(localUrl)}<br/>公网隧道示例：cloudflared tunnel --url http://${esc(cfg.webhookHost)}:${esc(cfg.webhookPort)}</div>`
           : ''
       }
-
-      <div class="grid">
-        <div class="field">
-          <label for="projectId">默认固定项目 ID（可选，QQ 新建对话默认落在此项目）</label>
-          <input id="projectId" name="projectId" class="input mono" value="${esc(cfg.projectId)}" placeholder="留空使用默认工作区或行为设置中的会话文件夹路径" />
-        </div>
-      </div>
 
       <label class="checkbox-row">
         <input type="checkbox" name="autoFallbackReply" ${cfg.autoFallbackReply ? 'checked' : ''} />
@@ -912,7 +895,7 @@ function renderSessionsTab(d) {
             <div class="session-item">
               <div>
                 <div class="mono"><strong>${esc(openid)}</strong></div>
-                <div class="hint mono">对话：${esc(info.title || info.conversationId || '未建立')} · 项目：${esc(info.projectId || '默认')} · 模型：${esc(info.model || d.config.defaultModel)}/${esc(info.reasoningLevel || d.config.defaultReasoningLevel)}</div>
+                <div class="hint mono">对话：${esc(info.title || info.conversationId || '未建立')} · 项目：${esc(info.projectId || '默认')} · 模型：${esc(info.model || d.config.defaultModel)}</div>
               </div>
               <button type="button" class="btn danger" data-clear-session="${esc(openid)}" ${state.busy ? 'disabled' : ''}>重置对话</button>
             </div>`
@@ -928,10 +911,8 @@ function renderSessionsTab(d) {
 /list all        列出全部会话夹，回复编号或名字进入
 /switch &lt;编号&gt;   切换（引用列表消息再回编号永不过期）
 /switch &lt;id&gt;     按 6 位 id 切换，如 /switch e716f0
-/model &lt;名字&gt;    查看或切换模型（名字、编号或 id）
-/model 等级 &lt;等级&gt; 切换推理等级（低/中/高）
+/model &lt;名字&gt;    查看或切换模型（名字、编号或完整模型 id）
 /current         显示当前对话
-/cancel          中断当前任务
 /help            显示帮助</div>
     </div>
   `;
