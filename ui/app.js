@@ -725,7 +725,7 @@ function renderBehaviorTab(d) {
             <button type="button" id="btn-reset-channel-prompt" class="btn">恢复默认</button>
           </div>
           <textarea id="channelContextPrompt" name="channelContextPrompt" class="textarea">${esc(cfg.channelContextPrompt)}</textarea>
-          <p class="hint">这段话会随每条消息交给 agent，告诉它你在手机上，看不到这台电脑的屏幕和文件系统。</p>
+          <p class="hint">这段话会随每条消息交给 agent。</p>
         </div>
 
         <div class="setting-item">
