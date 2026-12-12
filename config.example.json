@@ -15,9 +15,6 @@
     "allowedOpenIds": [],
     "allowAllWhenEmpty": false
   },
-  "permissions": {
-    "preset": "turbo"
-  },
   "behavior": {
     "allowOtherSessionsPush": true,
     "attachmentMergeWindowMs": 10000,

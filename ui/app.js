@@ -335,7 +335,6 @@ async function handleSaveBehavior(e) {
   const fd = new FormData(form);
 
   const payload = {
-    permissionPreset: String(fd.get('permissionPreset') || 'turbo'),
     allowOtherSessionsPush: fd.get('allowOtherSessionsPush') === 'on',
     attachmentMergeWindowMs: Math.max(0, Number(fd.get('attachmentMergeWindowMs') ?? 10000)),
     autoProcessAttachmentsOnTimeout: fd.get('autoProcessAttachmentsOnTimeout') === 'on',
@@ -694,32 +693,9 @@ function renderConfigTab(d) {
 
 function renderBehaviorTab(d) {
   const cfg = d.config;
-  const presets = d.permissionPresets || [];
-  const activePreset = presets.find((p) => p.id === cfg.permissionPreset);
 
   return `
     <form id="behavior-form" style="display:flex;flex-direction:column;gap:14px;">
-      <div class="card">
-        <h2>权限</h2>
-        <p class="hint">本频道之后新建的会话用哪套权限。</p>
-
-        <div class="setting-item">
-          <div class="setting-title">QQ 对话的权限预设</div>
-          <p class="hint">
-            只影响之后新建或采纳的会话；会话第一个回合开始后就锁定预设。默认「极速」，Antigravity 执行命令时不再问你——问的话消息会发到 QQ，而任务会一直等着你回答。想验证权限提示能不能回流到手机，把这里切成能弹提示的那个预设。
-          </p>
-          <select id="permissionPreset" name="permissionPreset" class="select">
-            ${presets
-              .map(
-                (p) =>
-                  `<option value="${esc(p.id)}" ${p.id === cfg.permissionPreset ? 'selected' : ''}>${esc(p.name)} — ${esc(p.description)}</option>`
-              )
-              .join('')}
-          </select>
-          ${activePreset ? `<div class="hint">当前选择：<strong>${esc(activePreset.name)}</strong>（${esc(activePreset.description)}）</div>` : ''}
-        </div>
-      </div>
-
       <div class="card">
         <h2>行为设置</h2>
         <p class="hint">通道收到消息后怎么处理。改完点「保存设置」。这里所有设置都立即生效，不用重启。</p>
@@ -936,7 +912,7 @@ function renderSessionsTab(d) {
             <div class="session-item">
               <div>
                 <div class="mono"><strong>${esc(openid)}</strong></div>
-                <div class="hint mono">对话：${esc(info.title || info.conversationId || '未建立')} · 项目：${esc(info.projectId || '默认')} · 权限：${esc(info.lockedPermissionPreset || d.config.permissionPreset)} · 模型：${esc(info.model || d.config.defaultModel)}/${esc(info.reasoningLevel || d.config.defaultReasoningLevel)}</div>
+                <div class="hint mono">对话：${esc(info.title || info.conversationId || '未建立')} · 项目：${esc(info.projectId || '默认')} · 模型：${esc(info.model || d.config.defaultModel)}/${esc(info.reasoningLevel || d.config.defaultReasoningLevel)}</div>
               </div>
               <button type="button" class="btn danger" data-clear-session="${esc(openid)}" ${state.busy ? 'disabled' : ''}>重置对话</button>
             </div>`
@@ -1098,7 +1074,7 @@ function render() {
 
       <div class="tabs">
         <button type="button" class="tab ${state.tab === 'config' ? 'active' : ''}" data-tab="config">连接</button>
-        <button type="button" class="tab ${state.tab === 'behavior' ? 'active' : ''}" data-tab="behavior">权限与行为</button>
+        <button type="button" class="tab ${state.tab === 'behavior' ? 'active' : ''}" data-tab="behavior">行为设置</button>
         <button type="button" class="tab ${state.tab === 'sessions' ? 'active' : ''}" data-tab="sessions">白名单与会话</button>
         <button type="button" class="tab ${state.tab === 'diagnostics' ? 'active' : ''}" data-tab="diagnostics">诊断</button>
       </div>
