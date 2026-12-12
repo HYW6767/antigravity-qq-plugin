@@ -35,6 +35,9 @@ test('MCP server advertises resources capability and serves self-contained MCP A
   assert.equal(readRes.result.contents[0].mimeType, 'text/html;profile=mcp-app');
   assert.match(html, /<!doctype html>/i);
   assert.match(html, /QQ Bridge Console/);
+  assert.match(html, /data-prism/);
+  assert.equal(/<link[^>]+href=["']https?:/i.test(html), false);
+  assert.equal(/@import\s+url\(["']?https?:/i.test(html), false);
 });
 
 test('MCP server exposes qq_open_console entrypoints and app-only config tools without leaking secrets', async () => {
@@ -81,6 +84,8 @@ test('MCP server exposes qq_open_console entrypoints and app-only config tools w
     assert.equal(saveRes.result.isError, undefined);
     assert.equal(saveRes.result.structuredContent.config.appId, '102030405');
     assert.equal(saveRes.result.structuredContent.config.hasSecret, true);
+    assert.equal(typeof saveRes.result.structuredContent.obsidianPrism?.installed, 'boolean');
+    assert.equal(typeof saveRes.result.structuredContent.obsidianPrism?.palette, 'string');
     // Secret must never be returned in structuredContent or content
     assert.equal(
       JSON.stringify(saveRes.result).includes('SUPER_SECRET_KEY_XYZ'),

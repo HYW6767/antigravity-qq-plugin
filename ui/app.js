@@ -7,13 +7,21 @@ import qrcode from 'qrcode-generator';
 
 const app = new App({ name: 'QQ Bridge Console', version: '1.0.0' }, {});
 
+const initialHostTheme =
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-color-scheme: dark)').matches
+    ? 'dark'
+    : 'light';
+
 let state = {
   tab: 'config', // 'config' | 'behavior' | 'sessions' | 'diagnostics'
   connectMode: 'qr', // 'qr' | 'manual'
   logFilter: 'all', // 'all' | 'in' | 'out' | 'error'
+  hostTheme: initialHostTheme,
   dashboard: null,
   busy: false,
-  toast: null, // { kind: 'ok' | 'err' | 'warn', text: string }
+  toast: null, // { kind: 'ok' | 'err' | 'warn' | 'info', text: string }
   signResult: null,
   canOpenLinks: false,
   qrBind: {
@@ -36,6 +44,113 @@ let state = {
 
 let qrPollTimer = null;
 let pairPollTimer = null;
+let lastFocusSyncAt = 0;
+
+const ICONS = {
+  message:
+    '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+  refresh:
+    '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>',
+  key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+  sliders:
+    '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/>',
+  users:
+    '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+  folder:
+    '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+  'folder-tree':
+    '<path d="M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"/><path d="M3 5a2 2 0 0 0 2 2h3"/><path d="M3 3v13a2 2 0 0 0 2 2h3"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  'check-circle':
+    '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  'alert-circle':
+    '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  sparkles:
+    '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/>',
+  'arrow-up': '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
+  'external-link':
+    '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  trash:
+    '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/>',
+};
+
+function icon(name, extraClass = '') {
+  const paths = ICONS[name] || '';
+  const cls = extraClass ? `icon-svg ${extraClass}` : 'icon-svg';
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+
+function applyObsidianPrismTheme(prism) {
+  const rootEl = document.documentElement;
+  if (!rootEl) return;
+
+  const isActive = Boolean(prism && prism.active);
+  const effectiveTheme =
+    isActive && (prism.themeOverride === 'dark' || prism.themeOverride === 'light')
+      ? prism.themeOverride
+      : state.hostTheme || 'dark';
+
+  rootEl.dataset.theme = effectiveTheme;
+  applyDocumentTheme(effectiveTheme);
+
+  if (isActive) {
+    rootEl.setAttribute('data-prism', 'active');
+    rootEl.setAttribute('data-prism-palette', prism.palette || 'obsidian');
+    rootEl.setAttribute('data-prism-light-preset', prism.lightPreset || 'crystal');
+    rootEl.setAttribute('data-prism-accent', prism.accentTone || 'follow');
+    rootEl.setAttribute('data-prism-corners', prism.cornerStyle || 'balanced');
+    const motion =
+      prism.batterySaver || prism.motionLevel === 'off'
+        ? 'off'
+        : prism.motionLevel || 'standard';
+    rootEl.setAttribute('data-prism-motion', motion);
+    rootEl.setAttribute('data-prism-ambient', prism.ambientIntensity || '100');
+    rootEl.setAttribute('data-prism-ligatures', prism.codeLigatures ? '1' : '0');
+
+    if (prism.uiFontStack) {
+      rootEl.style.setProperty('--prism-font-sans', prism.uiFontStack);
+    } else {
+      rootEl.style.removeProperty('--prism-font-sans');
+    }
+    if (prism.codeFontStack) {
+      rootEl.style.setProperty('--prism-font-mono', prism.codeFontStack);
+    } else {
+      rootEl.style.removeProperty('--prism-font-mono');
+    }
+    if (
+      prism.uiFontSize === '12px' ||
+      prism.uiFontSize === '14px' ||
+      prism.uiFontSize === '16px'
+    ) {
+      rootEl.style.setProperty('--prism-ui-font-size', prism.uiFontSize);
+    } else {
+      rootEl.style.removeProperty('--prism-ui-font-size');
+    }
+  } else {
+    rootEl.removeAttribute('data-prism');
+    rootEl.removeAttribute('data-prism-palette');
+    rootEl.removeAttribute('data-prism-light-preset');
+    rootEl.removeAttribute('data-prism-accent');
+    rootEl.removeAttribute('data-prism-corners');
+    rootEl.removeAttribute('data-prism-motion');
+    rootEl.removeAttribute('data-prism-ambient');
+    rootEl.removeAttribute('data-prism-ligatures');
+    rootEl.style.removeProperty('--prism-font-sans');
+    rootEl.style.removeProperty('--prism-font-mono');
+    rootEl.style.removeProperty('--prism-ui-font-size');
+  }
+}
+
+function updateDashboardState(dashboard) {
+  state.dashboard = dashboard;
+  applyObsidianPrismTheme(dashboard?.obsidianPrism);
+}
 
 function stopQrPolling() {
   if (qrPollTimer) {
@@ -69,12 +184,12 @@ function schedulePairPoll() {
       });
       if (res?.structuredContent) {
         const nextP = res.structuredContent.pairing;
-        state.dashboard = res.structuredContent;
+        updateDashboardState(res.structuredContent);
         if (nextP?.pairedOpenId) {
           stopPairPolling();
           setToast(
             'ok',
-            `✅ 白名单绑定成功！已自动将 ${nextP.pairedOpenId} 加入白名单并关闭认主窗口。`
+            `白名单绑定成功！已自动将 ${nextP.pairedOpenId} 加入白名单并关闭认主窗口。`
           );
           return;
         }
@@ -100,7 +215,7 @@ function makeQrSvg(text) {
     const qr = qrcode(0, 'M');
     qr.addData(text);
     qr.make();
-    return qr.createSvgTag({ scalable: true, margin: 2 });
+    return qr.createSvgTag({ scalable: true, margin: 1 });
   } catch {
     return '<span class="hint">二维码生成失败</span>';
   }
@@ -122,6 +237,39 @@ function formatTime(iso) {
   } catch {
     return iso;
   }
+}
+
+function renderSwitchRow({ name, title, description = '', checked = false }) {
+  return `
+    <label class="switch-row">
+      <div class="switch-copy">
+        <span class="setting-title">${esc(title)}</span>
+        ${description ? `<p class="hint">${esc(description)}</p>` : ''}
+      </div>
+      <span class="switch-control">
+        <input type="checkbox" name="${esc(name)}" ${checked ? 'checked' : ''} />
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+      </span>
+    </label>
+  `;
+}
+
+function renderBanner(kind, htmlContent, { dismissId = '' } = {}) {
+  const iconName =
+    kind === 'ok' ? 'check-circle' : kind === 'err' ? 'alert-circle' : 'alert-circle';
+  return `
+    <div class="banner ${esc(kind)}">
+      <div class="banner-body">
+        <span class="banner-icon">${icon(iconName)}</span>
+        <div>${htmlContent}</div>
+      </div>
+      ${
+        dismissId
+          ? `<button type="button" id="${esc(dismissId)}" class="banner-close" title="关闭提示">${icon('x')}</button>`
+          : ''
+      }
+    </div>
+  `;
 }
 
 async function callAppTool(name, args = {}) {
@@ -147,11 +295,29 @@ async function refreshDashboard() {
   try {
     const res = await callAppTool('qq_app_get_dashboard', {});
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
       render();
     }
   } catch (err) {
     setToast('err', `刷新失败：${err.message}`);
+  }
+}
+
+async function syncThemeOnFocus() {
+  const now = Date.now();
+  if (now - lastFocusSyncAt < 2500 || !state.dashboard) return;
+  lastFocusSyncAt = now;
+  try {
+    const res = await app.callServerTool({
+      name: 'qq_app_get_dashboard',
+      arguments: {},
+    });
+    if (res?.structuredContent?.obsidianPrism) {
+      state.dashboard.obsidianPrism = res.structuredContent.obsidianPrism;
+      applyObsidianPrismTheme(state.dashboard.obsidianPrism);
+    }
+  } catch {
+    // ignore focus sync failure
   }
 }
 
@@ -224,7 +390,7 @@ function scheduleQrPoll(taskId) {
           error: null,
         };
         if (data.dashboard) {
-          state.dashboard = data.dashboard;
+          updateDashboardState(data.dashboard);
         }
         setToast(
           'ok',
@@ -253,7 +419,7 @@ async function handleStartPairing() {
   try {
     const res = await callAppTool('qq_app_start_pairing', { claimMode: true });
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast(
       'ok',
@@ -270,7 +436,7 @@ async function handleCancelPairing() {
   try {
     const res = await callAppTool('qq_app_cancel_pairing', {});
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast('ok', '已关闭认主/配对绑定窗口');
   } catch (err) {
@@ -284,9 +450,12 @@ async function handleSavePairBotUin() {
   try {
     const res = await callAppTool('qq_app_save_config', { botUin });
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
-    setToast('ok', botUin ? `已更新机器人 QQ 号（${botUin}），扫码可直接打开机器人私聊` : '已清空机器人 QQ 号');
+    setToast(
+      'ok',
+      botUin ? `已更新机器人 QQ 号（${botUin}），扫码可直接打开机器人私聊` : '已清空机器人 QQ 号'
+    );
   } catch (err) {
     setToast('err', `保存失败：${err.message}`);
   }
@@ -316,11 +485,11 @@ async function handleSaveConfig(e) {
   try {
     const res = await callAppTool('qq_app_save_config', payload);
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast(
       'ok',
-      `连接配置已保存到 ${state.dashboard?.configPath || 'config.json'}（修改 AppID/Secret/接入模式后请重启 Sidecar 生效）`
+      `连接配置已保存到 ${state.dashboard?.configPath || 'config.json'}${res?.structuredContent?.hotReloaded ? '并已通知 Sidecar 热更新' : '（修改 AppID/Secret/接入模式后请重启 Sidecar 生效）'}`
     );
   } catch (err) {
     setToast('err', `保存失败：${err.message}`);
@@ -345,7 +514,7 @@ async function handleSaveBehavior(e) {
   try {
     const res = await callAppTool('qq_app_save_config', payload);
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     const hotMsg = res?.structuredContent?.hotReloaded
       ? '已保存并立即热生效，无需重启！'
@@ -367,7 +536,7 @@ async function handleAddOpenId() {
       allowedOpenIds: nextList,
     });
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast('ok', `已添加白名单并立即生效：${openid}`);
   } catch (err) {
@@ -383,7 +552,7 @@ async function handleRemoveOpenId(openid) {
       allowedOpenIds: nextList,
     });
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast('ok', `已移除白名单并立即生效：${openid}`);
   } catch (err) {
@@ -395,7 +564,7 @@ async function handleClearSession(openid) {
   try {
     const res = await callAppTool('qq_app_clear_session', { openid });
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast('ok', `已重置 ${openid} 的对话绑定`);
   } catch (err) {
@@ -407,7 +576,7 @@ async function handleClearLogs() {
   try {
     const res = await callAppTool('qq_app_clear_logs', {});
     if (res?.structuredContent) {
-      state.dashboard = res.structuredContent;
+      updateDashboardState(res.structuredContent);
     }
     setToast('ok', '已清空诊断日志');
   } catch (err) {
@@ -503,48 +672,70 @@ function renderQrConnectCard(d) {
   const qr = state.qrBind;
   const hasCredentials = Boolean(cfg.appId && cfg.hasSecret);
 
-  let leftBox = '<span class="hint">点击右侧按钮<br/>生成 QQ 开放平台<br/>授权二维码</span>';
+  let frameContent = `
+    <div class="qr-placeholder">
+      ${icon('qr', 'lg')}
+      <span class="hint">点击右侧生成<br/>授权二维码</span>
+    </div>`;
+
   if (qr.status === 'loading') {
-    leftBox = '<span class="hint">正在向 QQ 开放平台<br/>请求授权二维码…</span>';
+    frameContent = `
+      <div class="qr-placeholder">
+        ${icon('refresh', 'lg')}
+        <span class="hint">正在向 QQ 开放平台<br/>请求授权二维码…</span>
+      </div>`;
   } else if (qr.connectUrl && (qr.status === 'pending' || qr.status === 'expired')) {
-    leftBox = makeQrSvg(qr.connectUrl);
+    frameContent = `<div class="qr-canvas">${makeQrSvg(qr.connectUrl)}</div>`;
   } else if (qr.status === 'completed' || hasCredentials) {
-    leftBox =
-      '<div style="text-align:center;color:var(--color-text-success,#137333);font-weight:600;">✅<br/>已授权连接</div>';
+    frameContent = `
+      <div class="qr-placeholder ok">
+        ${icon('check-circle', 'lg')}
+        <span>已授权连接</span>
+      </div>`;
   }
 
   let statusHtml = '';
   if (qr.status === 'pending') {
-    statusHtml = `
-      <div class="banner">
-        <strong>等待手机 QQ 扫码授权…</strong><br/>
-        请用手机 QQ 扫描左侧二维码，将直接跳转至 <strong>QQ 开放平台</strong>，在手机上选择或创建机器人并确认授权。授权完成后本机将自动加密接收 AppID 与 AppSecret。
-      </div>
-    `;
+    statusHtml = renderBanner(
+      'info',
+      '<strong>等待手机 QQ 扫码授权…</strong><br/>请用手机 QQ 扫描左侧二维码，直接跳转至 <strong>QQ 开放平台</strong> 选择或创建机器人并确认授权，本机将自动加密接收 AppID 与 AppSecret。'
+    );
   } else if (qr.status === 'expired') {
-    statusHtml = `<div class="banner err">二维码已过期，请点击下方「重新生成授权二维码」。</div>`;
+    statusHtml = renderBanner('err', '二维码已过期，请点击下方「重新生成授权二维码」。');
   } else if (qr.status === 'completed') {
-    statusHtml = `<div class="banner ok">✅ 已通过 QQ 开放平台扫码授权连接成功！<br/>当前机器人 AppID：<span class="mono">${esc(qr.appId || cfg.appId)}</span>（AppSecret 已 AES-256-GCM 端到端加密写入本地配置）</div>`;
+    statusHtml = renderBanner(
+      'ok',
+      `已通过 QQ 开放平台扫码授权连接成功！当前机器人 AppID：<span class="mono">${esc(qr.appId || cfg.appId)}</span>（AppSecret 已 AES-256-GCM 端到端加密写入本地配置）`
+    );
   } else if (qr.status === 'error') {
-    statusHtml = `<div class="banner err">请求 QQ 开放平台失败：${esc(qr.error)}<br/>你也可以切换到「手动填 AppID 连接」手动填写凭证。</div>`;
+    statusHtml = renderBanner(
+      'err',
+      `请求 QQ 开放平台失败：${esc(qr.error)}<br/>也可切换到「手动填 AppID 连接」手动填写凭证。`
+    );
   } else if (hasCredentials) {
-    statusHtml = `<div class="banner ok">当前已绑定机器人 AppID：<span class="mono">${esc(cfg.appId)}</span>（AppSecret 已保存）。如需更换机器人，可点击下方重新扫码授权。</div>`;
+    statusHtml = renderBanner(
+      'ok',
+      `当前已绑定机器人 AppID：<span class="mono">${esc(cfg.appId)}</span>（AppSecret 已保存）。如需更换机器人，可点击下方重新扫码授权。`
+    );
   } else {
     statusHtml = `<p class="hint">手机 QQ 扫码后会直接跳转至 <strong>QQ 开放平台</strong> 手机端授权页，确认后自动加密回传 AppID 与 AppSecret 到本机，全程无需手动复制密钥。</p>`;
   }
 
   return `
     <div class="card">
-      <h2>QQ 开放平台扫码授权连接</h2>
-      <p class="hint">使用 QQ 开放平台官方端到端加密绑定流程（AES-256-GCM），密钥仅在本地解密保存，不会经过大模型。</p>
+      <div class="card-header">
+        <h2>${icon('qr')} QQ 开放平台扫码授权连接</h2>
+        <p class="hint">使用 QQ 开放平台官方端到端加密绑定流程（AES-256-GCM），密钥仅在本地解密保存，不会经过大模型。</p>
+      </div>
 
       <div class="qr-layout">
-        <div class="qr-box">${leftBox}</div>
-        <div style="display:flex;flex-direction:column;gap:10px;">
+        <div class="qr-frame">${frameContent}</div>
+        <div class="stack">
           ${statusHtml}
           <div class="actions">
             <button type="button" id="btn-start-qr-bind" class="btn primary" ${qr.status === 'loading' ? 'disabled' : ''}>
-              ${qr.status === 'pending' ? '刷新授权二维码' : hasCredentials ? '重新扫码更换机器人' : '生成 QQ 开放平台授权二维码'}
+              ${icon('qr')}
+              <span>${qr.status === 'pending' ? '刷新授权二维码' : hasCredentials ? '重新扫码更换机器人' : '生成 QQ 开放平台授权二维码'}</span>
             </button>
             ${
               qr.status === 'pending'
@@ -553,14 +744,14 @@ function renderQrConnectCard(d) {
             }
             ${
               state.canOpenLinks && qr.connectUrl
-                ? '<button type="button" id="btn-open-qr-url" class="btn">在浏览器打开授权页</button>'
+                ? `<button type="button" id="btn-open-qr-url" class="btn">${icon('external-link')}<span>在浏览器打开授权页</span></button>`
                 : state.canOpenLinks
-                  ? '<button type="button" id="btn-open-qq-portal" class="btn">打开 QQ 开放平台</button>'
+                  ? `<button type="button" id="btn-open-qq-portal" class="btn">${icon('external-link')}<span>打开 QQ 开放平台</span></button>`
                   : ''
             }
           </div>
           <p class="hint">
-            提示：如需调整接入模式（Webhook / WebSocket）或手动填写已有 AppID/AppSecret，可随时切换到上方「手动填 AppID 连接」。
+            如需调整接入模式（Webhook / WebSocket）或手动填写已有 AppID/AppSecret，可切换到上方「手动填 AppID 连接」。
           </p>
         </div>
       </div>
@@ -575,8 +766,10 @@ function renderManualConfigCard(d) {
 
   return `
     <form id="config-form" class="card">
-      <h2>手动填 AppID 连接（QQ 官方机器人）</h2>
-      <p class="hint">此表单通过本地应用私有工具直写配置文件，AppSecret 不会发送给大模型。</p>
+      <div class="card-header">
+        <h2>${icon('key')} 手动填 AppID 连接（QQ 官方机器人）</h2>
+        <p class="hint">此表单通过本地应用私有工具直写配置文件，AppSecret 不会发送给大模型。</p>
+      </div>
 
       <div class="grid">
         <div class="field">
@@ -621,7 +814,7 @@ function renderManualConfigCard(d) {
         </div>
         <div class="field">
           <label for="webhookPort">Webhook 监听端口</label>
-          <input id="webhookPort" name="webhookPort" type="number" class="input mono" value="${esc(cfg.webhookPort)}" />
+          <input id="webhookPort" name="webhookPort" type="number" step="1" class="input mono" value="${esc(cfg.webhookPort)}" />
         </div>
         <div class="field">
           <label for="webhookPath">回调路径</label>
@@ -635,24 +828,40 @@ function renderManualConfigCard(d) {
           : ''
       }
 
-      <label class="checkbox-row">
-        <input type="checkbox" name="autoFallbackReply" ${cfg.autoFallbackReply ? 'checked' : ''} />
-        自动同步 Antigravity 最终回复原文到 QQ（推荐开启，确保两端聊天框内容完全一致）
-      </label>
-
-      <label class="checkbox-row">
-        <input type="checkbox" name="sandbox" ${cfg.sandbox ? 'checked' : ''} />
-        使用 QQ 开放平台沙箱环境（sandbox.api.sgroup.qq.com）
-      </label>
-
-      <label class="checkbox-row">
-        <input type="checkbox" name="allowAllWhenEmpty" ${cfg.allowAllWhenEmpty ? 'checked' : ''} />
-        白名单为空时允许任意私聊（不推荐，建议扫码配对或通过 /whoami 加入白名单）
-      </label>
+      <div class="setting-list">
+        <div class="setting-row-item">
+          ${renderSwitchRow({
+            name: 'autoFallbackReply',
+            title: '自动同步 Antigravity 最终回复原文到 QQ',
+            description: '推荐开启，确保 Antigravity 聊天框与手机 QQ 显示的内容完全一致。',
+            checked: Boolean(cfg.autoFallbackReply),
+          })}
+        </div>
+        <div class="setting-row-item">
+          ${renderSwitchRow({
+            name: 'sandbox',
+            title: '使用 QQ 开放平台沙箱环境',
+            description: '启用后将请求发送至 sandbox.api.sgroup.qq.com。',
+            checked: Boolean(cfg.sandbox),
+          })}
+        </div>
+        <div class="setting-row-item">
+          ${renderSwitchRow({
+            name: 'allowAllWhenEmpty',
+            title: '白名单为空时允许任意私聊',
+            description: '不推荐，建议在「白名单与会话」使用一键认主或 /whoami 绑定本人账号。',
+            checked: Boolean(cfg.allowAllWhenEmpty),
+          })}
+        </div>
+      </div>
 
       <div class="actions">
-        <button type="submit" class="btn primary" ${state.busy ? 'disabled' : ''}>保存连接配置</button>
-        <button type="button" id="btn-test-sign" class="btn" ${state.busy ? 'disabled' : ''}>测试 Ed25519 回调签名</button>
+        <button type="submit" class="btn primary" ${state.busy ? 'disabled' : ''}>
+          ${icon('check')}<span>保存连接配置</span>
+        </button>
+        <button type="button" id="btn-test-sign" class="btn" ${state.busy ? 'disabled' : ''}>
+          ${icon('shield')}<span>测试 Ed25519 回调签名</span>
+        </button>
       </div>
 
       ${
@@ -666,11 +875,17 @@ function renderManualConfigCard(d) {
 
 function renderConfigTab(d) {
   return `
-    <div class="mode-switch">
-      <button type="button" class="mode-pill ${state.connectMode === 'qr' ? 'active' : ''}" data-connect-mode="qr">扫码连接</button>
-      <button type="button" class="mode-pill ${state.connectMode === 'manual' ? 'active' : ''}" data-connect-mode="manual">手动填 AppID 连接</button>
+    <div class="stack">
+      <div class="mode-switch">
+        <button type="button" class="mode-pill ${state.connectMode === 'qr' ? 'active' : ''}" data-connect-mode="qr">
+          ${icon('qr')}<span>扫码连接</span>
+        </button>
+        <button type="button" class="mode-pill ${state.connectMode === 'manual' ? 'active' : ''}" data-connect-mode="manual">
+          ${icon('key')}<span>手动填 AppID 连接</span>
+        </button>
+      </div>
+      ${state.connectMode === 'qr' ? renderQrConnectCard(d) : renderManualConfigCard(d)}
     </div>
-    ${state.connectMode === 'qr' ? renderQrConnectCard(d) : renderManualConfigCard(d)}
   `;
 }
 
@@ -678,63 +893,80 @@ function renderBehaviorTab(d) {
   const cfg = d.config;
 
   return `
-    <form id="behavior-form" style="display:flex;flex-direction:column;gap:14px;">
-      <div class="card">
-        <h2>行为设置</h2>
-        <p class="hint">通道收到消息后怎么处理。改完点「保存设置」。这里所有设置都立即生效，不用重启。</p>
+    <form id="behavior-form" class="card">
+      <div class="card-header">
+        <h2>${icon('sliders')} 行为设置</h2>
+        <p class="hint">通道收到消息后怎么处理。改完点「保存设置」，所有设置立即热生效，无需重启。</p>
+      </div>
 
-        <div class="setting-item">
-          <label class="checkbox-row">
-            <input type="checkbox" name="allowOtherSessionsPush" ${cfg.allowOtherSessionsPush ? 'checked' : ''} />
-            <span class="setting-title">允许其他会话推送到 QQ</span>
-          </label>
-          <p class="hint">开启后，任何会话都能主动发消息或文件到 QQ——包括你正在电脑上干活、它做完后通知你的情况。关掉则只有 QQ 对话自己那个会话能发。（默认开启）</p>
+      <div class="setting-list">
+        <div class="setting-row-item">
+          ${renderSwitchRow({
+            name: 'allowOtherSessionsPush',
+            title: '允许其他会话推送到 QQ',
+            description:
+              '开启后，任何会话都能主动发消息或文件到 QQ——包括你正在电脑上干活、它做完后通知你的情况。关掉则只有 QQ 对话自己那个会话能发。（默认开启）',
+            checked: Boolean(cfg.allowOtherSessionsPush),
+          })}
         </div>
 
-        <div class="grid">
-          <div class="setting-item">
-            <label for="attachmentMergeWindowMs" class="setting-title">附件合并窗口（毫秒）</label>
-            <input id="attachmentMergeWindowMs" name="attachmentMergeWindowMs" type="number" min="0" step="1" class="input mono" value="${esc(cfg.attachmentMergeWindowMs)}" />
-            <p class="hint">用户先发图再打字时，等这么久把它们合成一次提交。填 0 表示不等待。（默认 10000）</p>
+        <div class="setting-row-item">
+          <div class="grid">
+            <div class="field">
+              <label for="attachmentMergeWindowMs">附件合并窗口（毫秒）</label>
+              <input id="attachmentMergeWindowMs" name="attachmentMergeWindowMs" type="number" min="0" step="1" class="input mono" value="${esc(cfg.attachmentMergeWindowMs)}" />
+              <p class="hint">用户先发图再打字时，等这么久把它们合成一次提交。填 0 表示不等待。（默认 10000）</p>
+            </div>
+
+            <div class="field">
+              <label for="replyAggregateSilenceMs">回复聚合静默窗口（毫秒）</label>
+              <input id="replyAggregateSilenceMs" name="replyAggregateSilenceMs" type="number" min="0" step="1" class="input mono" value="${esc(cfg.replyAggregateSilenceMs)}" />
+              <p class="hint">间隔小于这个值就合并成一条。调大更完整但更慢，调小更快但可能拆成多条。</p>
+            </div>
           </div>
+        </div>
 
-          <div class="setting-item">
-            <label for="replyAggregateSilenceMs" class="setting-title">回复聚合静默窗口（毫秒）</label>
-            <input id="replyAggregateSilenceMs" name="replyAggregateSilenceMs" type="number" min="0" step="1" class="input mono" value="${esc(cfg.replyAggregateSilenceMs)}" />
-            <p class="hint">间隔小于这个值就合并成一条。调大更完整但更慢，调小更快但可能拆成多条。</p>
+        <div class="setting-row-item">
+          ${renderSwitchRow({
+            name: 'autoProcessAttachmentsOnTimeout',
+            title: '等不到文字就自动处理附件',
+            description: '关掉不是忽略附件，而是等用户说了话再一起回答。',
+            checked: Boolean(cfg.autoProcessAttachmentsOnTimeout),
+          })}
+        </div>
+
+        <div class="setting-row-item">
+          <div class="field">
+            <label for="maxReplyChars">单条回复字数上限</label>
+            <input id="maxReplyChars" name="maxReplyChars" type="number" min="0" step="1" class="input mono" value="${esc(cfg.maxReplyChars)}" />
+            <p class="hint">超过就作为 .md 文件发送，不截断。填 0 表示不限制。</p>
           </div>
         </div>
 
-        <div class="setting-item">
-          <label class="checkbox-row">
-            <input type="checkbox" name="autoProcessAttachmentsOnTimeout" ${cfg.autoProcessAttachmentsOnTimeout ? 'checked' : ''} />
-            <span class="setting-title">等不到文字就自动处理附件</span>
-          </label>
-          <p class="hint">关掉不是忽略附件，而是等用户说了话再一起回答。</p>
-        </div>
-
-        <div class="setting-item">
-          <label for="maxReplyChars" class="setting-title">单条回复字数上限</label>
-          <input id="maxReplyChars" name="maxReplyChars" type="number" min="0" step="1" class="input mono" value="${esc(cfg.maxReplyChars)}" />
-          <p class="hint">超过就作为 .md 文件发送，不截断。填 0 表示不限制。</p>
-        </div>
-
-        <div class="setting-item">
+        <div class="setting-row-item">
           <div class="setting-row">
             <label for="channelContextPrompt" class="setting-title">渠道上下文说明</label>
-            <button type="button" id="btn-reset-channel-prompt" class="btn">恢复默认</button>
+            <button type="button" id="btn-reset-channel-prompt" class="btn sm">
+              ${icon('rotate-ccw')}<span>恢复默认</span>
+            </button>
           </div>
           <textarea id="channelContextPrompt" name="channelContextPrompt" class="textarea">${esc(cfg.channelContextPrompt)}</textarea>
           <p class="hint">这段话会随每条消息交给 agent。</p>
         </div>
 
-        <div class="setting-item">
+        <div class="setting-row-item">
           <div class="setting-row">
             <label for="sessionFolderPath" class="setting-title">会话文件夹路径</label>
             <div class="actions">
-              <button type="button" id="btn-pick-folder-native" class="btn primary" ${state.busy ? 'disabled' : ''}>📂 选择文件夹…</button>
-              <button type="button" id="btn-toggle-folder-browser" class="btn" ${state.busy ? 'disabled' : ''}>${state.folderBrowser.open ? '收起目录浏览' : '🗂️ 面板内浏览'}</button>
-              <button type="button" id="btn-reset-session-folder" class="btn">恢复默认</button>
+              <button type="button" id="btn-pick-folder-native" class="btn sm primary" ${state.busy ? 'disabled' : ''}>
+                ${icon('folder')}<span>选择文件夹</span>
+              </button>
+              <button type="button" id="btn-toggle-folder-browser" class="btn sm" ${state.busy ? 'disabled' : ''}>
+                ${icon('folder-tree')}<span>${state.folderBrowser.open ? '收起目录浏览' : '面板内浏览'}</span>
+              </button>
+              <button type="button" id="btn-reset-session-folder" class="btn sm">
+                ${icon('rotate-ccw')}<span>恢复默认</span>
+              </button>
             </div>
           </div>
           <input id="sessionFolderPath" name="sessionFolderPath" class="input mono" value="${esc(cfg.sessionFolderPath)}" placeholder="默认：${esc(d.defaultSessionFolderPath || '')}" />
@@ -743,7 +975,7 @@ function renderBehaviorTab(d) {
               ? `<div class="chips">${d.quickFolders
                   .map(
                     (f) =>
-                      `<button type="button" class="quick-folder-chip mono" data-quick-folder="${esc(f.path)}" title="${esc(f.path)}">📁 ${esc(f.label)}</button>`
+                      `<button type="button" class="quick-folder-chip mono" data-quick-folder="${esc(f.path)}" title="${esc(f.path)}">${icon('folder')}<span>${esc(f.label)}</span></button>`
                   )
                   .join('')}</div>`
               : ''
@@ -756,12 +988,12 @@ function renderBehaviorTab(d) {
                     <div class="actions">
                       ${
                         state.folderBrowser.parentPath !== null && state.folderBrowser.parentPath !== undefined
-                          ? `<button type="button" id="btn-dir-up" class="btn">⬆ 上级</button>`
+                          ? `<button type="button" id="btn-dir-up" class="btn sm">${icon('arrow-up')}<span>上级</span></button>`
                           : ''
                       }
                       ${
                         state.folderBrowser.currentPath
-                          ? `<button type="button" id="btn-dir-select-current" class="btn primary">✓ 选定此文件夹</button>`
+                          ? `<button type="button" id="btn-dir-select-current" class="btn sm primary">${icon('check')}<span>选定此文件夹</span></button>`
                           : ''
                       }
                     </div>
@@ -770,13 +1002,13 @@ function renderBehaviorTab(d) {
                     state.folderBrowser.loading
                       ? '<div class="hint">正在读取子目录…</div>'
                       : state.folderBrowser.error
-                        ? `<div class="banner err">${esc(state.folderBrowser.error)}</div>`
+                        ? renderBanner('err', esc(state.folderBrowser.error))
                         : state.folderBrowser.entries.length === 0
                           ? '<div class="hint">当前目录下没有子文件夹，可直接点击右上角「选定此文件夹」。</div>'
                           : `<div class="dir-list">${state.folderBrowser.entries
                               .map(
                                 (item) =>
-                                  `<button type="button" class="dir-entry mono" data-browse-dir="${esc(item.path)}" title="${esc(item.path)}">📁 ${esc(item.name)}</button>`
+                                  `<button type="button" class="dir-entry mono" data-browse-dir="${esc(item.path)}" title="${esc(item.path)}">${icon('folder')}<span>${esc(item.name)}</span></button>`
                               )
                               .join('')}</div>`
                   }
@@ -785,10 +1017,12 @@ function renderBehaviorTab(d) {
           }
           <p class="hint">支持弹窗选择、面板内点击浏览或一键点选常用目录（新建 QQ 对话将默认落在此目录）。</p>
         </div>
+      </div>
 
-        <div class="actions">
-          <button type="submit" class="btn primary" ${state.busy ? 'disabled' : ''}>保存设置</button>
-        </div>
+      <div class="actions">
+        <button type="submit" class="btn primary" ${state.busy ? 'disabled' : ''}>
+          ${icon('check')}<span>保存设置</span>
+        </button>
       </div>
     </form>
   `;
@@ -798,6 +1032,7 @@ function renderSessionsTab(d) {
   const allowlist = d.config.allowedOpenIds || [];
   const sessions = Object.entries(d.sessions || {});
   const pairing = d.pairing;
+
   const now = Date.now();
   const claimActive = Boolean(
     pairing && pairing.claimMode && pairing.claimExpiresAt > now && !pairing.pairedOpenId
@@ -813,109 +1048,133 @@ function renderSessionsTab(d) {
       ? `/pair ${pairing.code}`
       : '';
 
+  const frameContent = qrPayload
+    ? `<div class="qr-canvas">${makeQrSvg(qrPayload)}</div>`
+    : `<div class="qr-placeholder">${icon('sparkles', 'lg')}<span class="hint">开启一键认主<br/>生成配对码</span></div>`;
+
+  let pairingStatusHtml = '<p class="hint">未开启绑定窗口时，陌生人的私聊会被自动拦截。</p>';
+  if (pairedDone) {
+    pairingStatusHtml = renderBanner(
+      'ok',
+      `已绑定成功！账号 <span class="mono">${esc(pairing.pairedOpenId)}</span> 已加入白名单，认主窗口已自动关闭。`
+    );
+  } else if (claimActive) {
+    pairingStatusHtml = renderBanner(
+      'info',
+      `<strong>等待认主中（有效期至 ${esc(formatTime(new Date(pairing.claimExpiresAt).toISOString()))}）</strong><br/>现在在手机 QQ 给「${esc(botName)}」发任意一句话即可自动绑定；或发送 <span class="mono">/pair ${esc(pairing.code)}</span>。`
+    );
+  } else if (codeActive) {
+    pairingStatusHtml = renderBanner(
+      'warn',
+      `一键认主窗口已过，仍可在 ${esc(formatTime(new Date(pairing.expiresAt).toISOString()))} 前发送 <span class="mono">/pair ${esc(pairing.code)}</span> 完成绑定。`
+    );
+  }
+
   return `
-    <div class="card">
-      <h2>一键认主 & 扫码配对白名单</h2>
-      <p class="hint">
-        点击下方按钮开启 <strong>2 分钟一键认主窗口</strong>，直接在手机 QQ 给「${esc(botName)}」<strong>随便发一句话</strong>（如“你好”），即可自动将你的账号加入白名单并立即关闭窗口，无需手输 OpenID。
-      </p>
-
-      <div class="qr-layout">
-        <div class="qr-box">
-          ${
-            qrPayload
-              ? makeQrSvg(qrPayload)
-              : '<span class="hint">点击右侧开启<br/>一键认主 /<br/>生成配对二维码</span>'
-          }
+    <div class="stack">
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('sparkles')} 一键认主 & 扫码配对白名单</h2>
+          <p class="hint">
+            开启 <strong>2 分钟一键认主窗口</strong> 后，直接在手机 QQ 给「${esc(botName)}」<strong>随便发一句话</strong>，即可自动将你的账号加入白名单并立即关闭窗口。
+          </p>
         </div>
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          ${
-            pairedDone
-              ? `<div class="banner ok">✅ 已绑定成功！<br/>账号 <span class="mono">${esc(pairing.pairedOpenId)}</span> 已加入白名单，认主窗口已自动关闭。</div>`
-              : claimActive
-                ? `<div class="banner">
-                    <strong>⏳ 等待认主中（有效期至 ${esc(formatTime(new Date(pairing.claimExpiresAt).toISOString()))}）</strong><br/>
-                    现在在手机 QQ 给「${esc(botName)}」发任意一句话即可自动绑定；或发送 <span class="mono">/pair ${esc(pairing.code)}</span>。
-                  </div>`
-                : codeActive
-                  ? `<div class="banner">
-                      一键认主窗口已过，仍可在 ${esc(formatTime(new Date(pairing.expiresAt).toISOString()))} 前发送 <span class="mono">/pair ${esc(pairing.code)}</span> 完成绑定。
-                    </div>`
-                  : '<p class="hint">未开启绑定窗口时，陌生人的私聊会被自动拦截。</p>'
-          }
 
-          <div class="actions">
-            <button type="button" id="btn-start-pairing" class="btn primary" ${state.busy ? 'disabled' : ''}>
-              ${claimActive ? '重新开启 2 分钟认主窗口' : '✨ 开启 2 分钟一键认主 / 生成配对码'}
-            </button>
-            ${
-              claimActive || codeActive
-                ? `<button type="button" id="btn-cancel-pairing" class="btn danger" ${state.busy ? 'disabled' : ''}>关闭窗口</button>`
-                : ''
-            }
-          </div>
+        <div class="qr-layout">
+          <div class="qr-frame">${frameContent}</div>
+          <div class="stack">
+            ${pairingStatusHtml}
 
-          <div class="row-inline">
-            <input id="pair-bot-uin" class="input mono" value="${esc(botUin)}" placeholder="可选：填机器人 QQ 号，左侧二维码将扫码直达机器人私聊" />
-            <button type="button" id="btn-save-pair-bot-uin" class="btn" ${state.busy ? 'disabled' : ''}>更新二维码</button>
+            <div class="actions">
+              <button type="button" id="btn-start-pairing" class="btn primary" ${state.busy ? 'disabled' : ''}>
+                ${icon('sparkles')}
+                <span>${claimActive ? '重新开启 2 分钟认主窗口' : '开启 2 分钟一键认主 / 生成配对码'}</span>
+              </button>
+              ${
+                claimActive || codeActive
+                  ? `<button type="button" id="btn-cancel-pairing" class="btn danger" ${state.busy ? 'disabled' : ''}>关闭窗口</button>`
+                  : ''
+              }
+            </div>
+
+            <div class="row-inline">
+              <input id="pair-bot-uin" class="input mono" value="${esc(botUin)}" placeholder="可选：填机器人 QQ 号，左侧二维码将扫码直达机器人私聊" />
+              <button type="button" id="btn-save-pair-bot-uin" class="btn" ${state.busy ? 'disabled' : ''}>更新二维码</button>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="card">
-      <h2>C2C 私聊白名单（allowedOpenIds）</h2>
-      <p class="hint">也可手动粘贴 QQ user_openid 添加或移除白名单成员（保存后立即生效）。</p>
-      <div class="row-inline">
-        <input id="new-openid-input" class="input mono" placeholder="粘贴 QQ user_openid" />
-        <button type="button" id="btn-add-openid" class="btn primary" ${state.busy ? 'disabled' : ''}>添加</button>
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('shield')} C2C 私聊白名单（allowedOpenIds）</h2>
+          <p class="hint">也可手动粘贴 QQ user_openid 添加或移除白名单成员（保存后立即生效）。</p>
+        </div>
+        <div class="row-inline">
+          <input id="new-openid-input" class="input mono" placeholder="粘贴 QQ user_openid" />
+          <button type="button" id="btn-add-openid" class="btn primary" ${state.busy ? 'disabled' : ''}>添加</button>
+        </div>
+        <div class="chips">
+          ${
+            allowlist.length === 0
+              ? '<span class="hint">当前白名单为空（默认仅响应 /pair 与 /whoami）</span>'
+              : allowlist
+                  .map(
+                    (id) =>
+                      `<span class="chip mono"><span>${esc(id)}</span><button type="button" data-remove-openid="${esc(id)}" title="移除">${icon('x')}</button></span>`
+                  )
+                  .join('')
+          }
+        </div>
       </div>
-      <div class="chips">
+
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('users')} 已绑定的 QQ 对话（${sessions.length}）</h2>
+        </div>
         ${
-          allowlist.length === 0
-            ? '<span class="hint">当前白名单为空（默认仅响应 /pair 与 /whoami）</span>'
-            : allowlist
+          sessions.length === 0
+            ? '<p class="hint">暂无活跃 QQ 私聊会话。</p>'
+            : `<div class="session-list">${sessions
                 .map(
-                  (id) =>
-                    `<span class="chip mono">${esc(id)}<button type="button" data-remove-openid="${esc(id)}" title="移除">×</button></span>`
+                  ([openid, info]) => `
+              <div class="session-item">
+                <div style="min-width:0;flex:1;">
+                  <div class="mono"><strong>${esc(openid)}</strong></div>
+                  <div class="hint mono">对话：${esc(info.title || info.conversationId || '未建立')} · 项目：${esc(info.projectId || '默认')} · 模型：${esc(info.model || d.config.defaultModel)}</div>
+                </div>
+                <button type="button" class="btn sm danger" data-clear-session="${esc(openid)}" ${state.busy ? 'disabled' : ''}>重置对话</button>
+              </div>`
                 )
-                .join('')
+                .join('')}</div>`
         }
       </div>
-    </div>
 
-    <div class="card">
-      <h2>已绑定的 QQ 对话（${sessions.length}）</h2>
-      ${
-        sessions.length === 0
-          ? '<p class="hint">暂无活跃 QQ 私聊会话。</p>'
-          : sessions
-              .map(
-                ([openid, info]) => `
-            <div class="session-item">
-              <div>
-                <div class="mono"><strong>${esc(openid)}</strong></div>
-                <div class="hint mono">对话：${esc(info.title || info.conversationId || '未建立')} · 项目：${esc(info.projectId || '默认')} · 模型：${esc(info.model || d.config.defaultModel)}</div>
-              </div>
-              <button type="button" class="btn danger" data-clear-session="${esc(openid)}" ${state.busy ? 'disabled' : ''}>重置对话</button>
-            </div>`
-              )
-              .join('')
-      }
-    </div>
-
-    <div class="card">
-      <h2>QQ 内可用指令速查</h2>
-      <div class="code-box mono">/new [标题]      新建对话（默认项目）
-/list            列出本工作区会话
-/list all        列出全部会话夹，回复编号或名字进入
-/switch &lt;编号&gt;   切换（引用列表消息再回编号永不过期）
-/switch &lt;id&gt;     按 6 位 id 切换，如 /switch e716f0
-/model &lt;名字&gt;    查看或切换模型（名字、编号或完整模型 id）
-/current         显示当前对话
-/help            显示帮助</div>
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('terminal')} QQ 内可用指令速查</h2>
+        </div>
+        <div class="cmd-list">
+          <div class="cmd-row"><span class="cmd-key mono">/new [标题]</span><span class="hint">新建对话（默认项目），未填标题按首条内容生成</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/list</span><span class="hint">列出当前工作区的 QQ 会话（行尾附 6 位 id）</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/list all</span><span class="hint">列出全部会话夹，回复编号或名字进入</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/switch &lt;编号&gt;</span><span class="hint">按编号切换（引用列表消息再回编号永不过期）</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/switch &lt;id&gt;</span><span class="hint">按行尾 6 位 id 跨项目切换，例如 /switch e716f0</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/model &lt;名字&gt;</span><span class="hint">查看或切换模型（名字、编号或完整模型 id）</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/current</span><span class="hint">显示当前绑定对话、项目与模型</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/help</span><span class="hint">显示指令帮助</span></div>
+        </div>
+      </div>
     </div>
   `;
+}
+
+function formatPrismSummary(prism) {
+  if (!prism?.installed) return '未检测到（使用 Antigravity 原生自适应主题）';
+  if (!prism.active) return '已安装但未启用（使用 Antigravity 原生自适应主题）';
+  const ver = prism.version ? `v${prism.version} · ` : '';
+  const motion = prism.batterySaver ? 'off (省电模式)' : prism.motionLevel || 'standard';
+  return `已自动同步 (${ver}${prism.palette} / ${prism.accentTone} / ${prism.cornerStyle} / motion:${motion})`;
 }
 
 function renderDiagnosticsTab(d) {
@@ -930,68 +1189,90 @@ function renderDiagnosticsTab(d) {
   });
 
   return `
-    <div class="card">
-      <h2>诊断</h2>
-      <p class="hint">日志记录了通道的每一次收发与失败。</p>
+    <div class="stack">
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('activity')} 通道诊断</h2>
+          <p class="hint">实时状态与每一次通道收发、热更新和异常日志。</p>
+        </div>
 
-      <div class="stat-grid">
-        <div class="stat-card">
-          <span class="hint">通道接收</span>
-          <span class="stat-num">${esc(stats.received)}</span>
+        <div class="stat-grid">
+          <div class="stat-card">
+            <span class="hint">通道接收</span>
+            <span class="stat-num">${esc(stats.received)}</span>
+          </div>
+          <div class="stat-card">
+            <span class="hint">通道发送</span>
+            <span class="stat-num ok">${esc(stats.sent)}</span>
+          </div>
+          <div class="stat-card">
+            <span class="hint">失败 / 异常</span>
+            <span class="stat-num err">${esc(stats.failed)}</span>
+          </div>
         </div>
-        <div class="stat-card">
-          <span class="hint">通道发送</span>
-          <span class="stat-num ok">${esc(stats.sent)}</span>
-        </div>
-        <div class="stat-card">
-          <span class="hint">失败 / 异常</span>
-          <span class="stat-num err">${esc(stats.failed)}</span>
+
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-key">配置文件</span>
+            <span class="kv-val mono">${esc(d.configPath)}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Sidecar 状态</span>
+            <span class="kv-val mono">${d.sidecar.running ? `运行中（启动于 ${esc(formatTime(d.sidecar.startedAt))}）` : `未连接（${esc(d.sidecar.error || '离线')}）`}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">QQ 通道状态</span>
+            <span class="kv-val mono">${esc(d.sidecar.transportStatus?.state || 'offline')} — ${esc(d.sidecar.transportStatus?.detail || '未知')}${d.sidecar.transportStatus?.botUsername ? `（${esc(d.sidecar.transportStatus.botUsername)}）` : ''}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Antigravity 本地</span>
+            <span class="kv-val mono">${d.sidecar.antigravityConnected ? '已连接' : '未检测到（通过 Sidecar 启动后自动注入）'}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Obsidian Prism</span>
+            <span class="kv-val mono">${esc(formatPrismSummary(d.obsidianPrism))}</span>
+          </div>
         </div>
       </div>
 
-      <div class="code-box mono">
-        配置文件：${esc(d.configPath)}<br/>
-        Sidecar 状态：${d.sidecar.running ? `运行中（启动于 ${esc(formatTime(d.sidecar.startedAt))}）` : `未连接（${esc(d.sidecar.error || '离线')}）`}<br/>
-        QQ 通道状态：${esc(d.sidecar.transportStatus?.state || 'offline')} — ${esc(d.sidecar.transportStatus?.detail || '未知')}${d.sidecar.transportStatus?.botUsername ? `（机器人：${esc(d.sidecar.transportStatus.botUsername)}）` : ''}<br/>
-        Antigravity 本地服务：${d.sidecar.antigravityConnected ? '已连接' : '未检测到（通过 Antigravity Sidecar 启动后自动注入）'}
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="filter-bar">
-        <div class="mode-switch">
-          <button type="button" class="mode-pill ${state.logFilter === 'all' ? 'active' : ''}" data-log-filter="all">全部 (${allLogs.length})</button>
-          <button type="button" class="mode-pill ${state.logFilter === 'in' ? 'active' : ''}" data-log-filter="in">收到</button>
-          <button type="button" class="mode-pill ${state.logFilter === 'out' ? 'active' : ''}" data-log-filter="out">发送</button>
-          <button type="button" class="mode-pill ${state.logFilter === 'error' ? 'active' : ''}" data-log-filter="error">失败</button>
+      <div class="card">
+        <div class="filter-bar">
+          <div class="mode-switch">
+            <button type="button" class="mode-pill ${state.logFilter === 'all' ? 'active' : ''}" data-log-filter="all">全部 (${allLogs.length})</button>
+            <button type="button" class="mode-pill ${state.logFilter === 'in' ? 'active' : ''}" data-log-filter="in">收到</button>
+            <button type="button" class="mode-pill ${state.logFilter === 'out' ? 'active' : ''}" data-log-filter="out">发送</button>
+            <button type="button" class="mode-pill ${state.logFilter === 'error' ? 'active' : ''}" data-log-filter="error">失败</button>
+          </div>
+          <button type="button" id="btn-clear-logs" class="btn sm danger" ${state.busy ? 'disabled' : ''}>
+            ${icon('trash')}<span>清空日志</span>
+          </button>
         </div>
-        <button type="button" id="btn-clear-logs" class="btn danger" ${state.busy ? 'disabled' : ''}>清空日志</button>
-      </div>
 
-      ${
-        filtered.length === 0
-          ? '<p class="hint">当前筛选条件下暂无日志记录。</p>'
-          : `<div class="log-list">${filtered
-              .map((entry) => {
-                const dirLabel =
-                  entry.direction === 'in' ? '收' : entry.direction === 'out' ? '发' : '系统';
-                const badgeCls =
-                  entry.level === 'error'
-                    ? 'err'
-                    : entry.level === 'warn'
-                      ? 'warn'
-                      : entry.direction === 'out'
-                        ? 'ok'
-                        : '';
-                return `
-              <div class="log-row">
-                <span class="log-time mono">${esc(formatTime(entry.time))}</span>
-                <span class="badge ${badgeCls}">${dirLabel}${entry.level === 'error' ? '·失败' : ''}</span>
-                <span>${esc(entry.message)}</span>
-              </div>`;
-              })
-              .join('')}</div>`
-      }
+        ${
+          filtered.length === 0
+            ? '<p class="hint">当前筛选条件下暂无日志记录。</p>'
+            : `<div class="log-list">${filtered
+                .map((entry) => {
+                  const dirLabel =
+                    entry.direction === 'in' ? '收' : entry.direction === 'out' ? '发' : '系统';
+                  const badgeCls =
+                    entry.level === 'error'
+                      ? 'err'
+                      : entry.level === 'warn'
+                        ? 'warn'
+                        : entry.direction === 'out'
+                          ? 'ok'
+                          : '';
+                  return `
+                <div class="log-row">
+                  <span class="log-time mono">${esc(formatTime(entry.time))}</span>
+                  <span class="badge ${badgeCls}">${dirLabel}${entry.level === 'error' ? '·失败' : ''}</span>
+                  <span class="log-msg">${esc(entry.message)}</span>
+                </div>`;
+                })
+                .join('')}</div>`
+        }
+      </div>
     </div>
   `;
 }
@@ -1011,11 +1292,11 @@ function render() {
   if (!d.sidecar.running) {
     statusBadge = '<span class="badge warn"><span class="dot"></span>Sidecar 未启动</span>';
   } else if (ts.state === 'online') {
-    statusBadge = `<span class="badge ok"><span class="dot"></span>QQ 已在线${ts.botUsername ? ` · ${esc(ts.botUsername)}` : ''}</span>`;
+    statusBadge = `<span class="badge ok"><span class="dot dot-pulse"></span>QQ 已在线${ts.botUsername ? ` · ${esc(ts.botUsername)}` : ''}</span>`;
   } else if (ts.state === 'connecting') {
-    statusBadge = '<span class="badge warn"><span class="dot"></span>QQ 连接中…</span>';
+    statusBadge = '<span class="badge warn"><span class="dot dot-pulse"></span>QQ 连接中…</span>';
   } else if (ts.state === 'listening') {
-    statusBadge = '<span class="badge ok"><span class="dot"></span>Webhook 监听中</span>';
+    statusBadge = '<span class="badge ok"><span class="dot dot-pulse"></span>Webhook 监听中</span>';
   } else if (ts.state === 'error') {
     statusBadge = '<span class="badge err"><span class="dot"></span>QQ 连接异常</span>';
   } else {
@@ -1024,13 +1305,13 @@ function render() {
 
   const warnings =
     d.validationErrors && d.validationErrors.length > 0
-      ? `<div class="banner">待完成配置：${esc(d.validationErrors.join('；'))}</div>`
+      ? renderBanner('warn', `待完成配置：${esc(d.validationErrors.join('；'))}`)
       : ts.state === 'error'
-        ? `<div class="banner err">${esc(ts.detail)}</div>`
+        ? renderBanner('err', esc(ts.detail))
         : '';
 
   const toastHtml = state.toast
-    ? `<div class="banner ${esc(state.toast.kind)}">${esc(state.toast.text)}</div>`
+    ? renderBanner(state.toast.kind, esc(state.toast.text), { dismissId: 'btn-dismiss-toast' })
     : '';
 
   let bodyHtml = '';
@@ -1043,21 +1324,33 @@ function render() {
     <div class="shell">
       <div class="header">
         <div class="title-wrap">
-          <h1 class="title">QQ Bridge 控制台</h1>
+          <span class="title-icon">${icon('message')}</span>
+          <h1 class="title">QQ Bridge</h1>
           ${statusBadge}
-          <span class="badge mono">${esc(d.config.mode)}</span>
+          <span class="badge subtle mono">${esc(d.config.mode)}</span>
+          ${d.obsidianPrism?.active ? '<span class="badge subtle">Prism</span>' : ''}
         </div>
-        <button type="button" id="btn-refresh" class="btn" ${state.busy ? 'disabled' : ''}>刷新状态</button>
+        <button type="button" id="btn-refresh" class="btn sm" ${state.busy ? 'disabled' : ''}>
+          ${icon('refresh')}<span>刷新状态</span>
+        </button>
       </div>
 
       ${warnings}
       ${toastHtml}
 
       <div class="tabs">
-        <button type="button" class="tab ${state.tab === 'config' ? 'active' : ''}" data-tab="config">连接</button>
-        <button type="button" class="tab ${state.tab === 'behavior' ? 'active' : ''}" data-tab="behavior">行为设置</button>
-        <button type="button" class="tab ${state.tab === 'sessions' ? 'active' : ''}" data-tab="sessions">白名单与会话</button>
-        <button type="button" class="tab ${state.tab === 'diagnostics' ? 'active' : ''}" data-tab="diagnostics">诊断</button>
+        <button type="button" class="tab ${state.tab === 'config' ? 'active' : ''}" data-tab="config">
+          ${icon('qr')}<span>连接</span>
+        </button>
+        <button type="button" class="tab ${state.tab === 'behavior' ? 'active' : ''}" data-tab="behavior">
+          ${icon('sliders')}<span>行为设置</span>
+        </button>
+        <button type="button" class="tab ${state.tab === 'sessions' ? 'active' : ''}" data-tab="sessions">
+          ${icon('users')}<span>白名单与会话</span>
+        </button>
+        <button type="button" class="tab ${state.tab === 'diagnostics' ? 'active' : ''}" data-tab="diagnostics">
+          ${icon('activity')}<span>诊断</span>
+        </button>
       </div>
 
       ${bodyHtml}
@@ -1069,6 +1362,10 @@ function render() {
 
 function bindEvents() {
   document.getElementById('btn-refresh')?.addEventListener('click', refreshDashboard);
+  document.getElementById('btn-dismiss-toast')?.addEventListener('click', () => {
+    state.toast = null;
+    render();
+  });
 
   for (const btn of document.querySelectorAll('[data-tab]')) {
     btn.addEventListener('click', () => {
@@ -1184,25 +1481,36 @@ function bindEvents() {
 // Register handlers BEFORE connecting so no notification is missed
 app.ontoolresult = (result) => {
   if (result?.structuredContent) {
-    state.dashboard = result.structuredContent;
+    updateDashboardState(result.structuredContent);
     render();
   }
 };
 
 app.onhostcontextchanged = (ctx) => {
-  if (ctx?.theme) applyDocumentTheme(ctx.theme);
+  if (ctx?.theme === 'dark' || ctx?.theme === 'light') {
+    state.hostTheme = ctx.theme;
+  }
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  applyObsidianPrismTheme(state.dashboard?.obsidianPrism);
 };
 
 async function init() {
+  applyObsidianPrismTheme(null);
   render();
   await app.connect();
   const caps = app.getHostCapabilities();
   state.canOpenLinks = Boolean(caps?.openLinks);
 
   const ctx = app.getHostContext();
-  if (ctx?.theme) applyDocumentTheme(ctx.theme);
+  if (ctx?.theme === 'dark' || ctx?.theme === 'light') {
+    state.hostTheme = ctx.theme;
+  }
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+  applyObsidianPrismTheme(state.dashboard?.obsidianPrism);
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('focus', syncThemeOnFocus);
+  }
 
   if (!state.dashboard) {
     await refreshDashboard();

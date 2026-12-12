@@ -13,7 +13,7 @@
 ## 核心功能
 
 ### 1. 原生 Antigravity 插件与可视化控制台（MCP App）
-- 由 **Sidecar（后台桥接服务）+ MCP Server / MCP App（可视化控制台与工具）+ Rules + Skill** 组成，安装即用，支持从 Antigravity **左侧边栏** 或 **右侧辅助面板 `+` 菜单** 打开 **QQ Bridge 控制台**（自动跟随明暗主题）。
+- 由 **Sidecar（后台桥接服务）+ MCP Server / MCP App（可视化控制台与工具）+ Rules + Skill** 组成，安装即用，支持从 Antigravity **左侧边栏** 或 **右侧辅助面板 `+` 菜单** 打开 **QQ Bridge 控制台**（原生深浅色自适应，并自动适配 [obsidian-prism](https://github.com/RMvdesi/obsidian-prism) 插件的调色板、强调色、圆角、字体与动效设置；受 MCP App 沙箱 iframe 隔离限制，主窗口 WebGL 壁纸/鼠标波纹/桌宠等 CDP 叠层不会跨帧穿透到控制台内部）。
 - **QQ 开放平台官方扫码授权连接**：在控制台点击生成二维码，手机 QQ 扫码直接跳转 QQ 开放平台授权/创建机器人；授权后通过 **AES-256-GCM 端到端加密** 自动回传并解密 `AppID` 与 `AppSecret` 写入本地配置（密钥不经过大模型），自动以 **WebSocket 网关** 上线，无需公网域名或内网穿透。
 - **支持手动填写 AppID 连接与双模式切换**：除 WebSocket 网关外，也完整支持 QQ 官方 **Webhook 模式**（内置 Ed25519 密钥派生、`op: 13` 回调验证与 `op: 0` 请求验签）。
 
@@ -114,6 +114,7 @@ qq-plugin/
 │   ├── webhook-server.mjs          # QQ Webhook 服务（Ed25519 验签）与本地 IPC
 │   ├── crypto-ed25519.mjs          # Ed25519 密钥派生与签名验签
 │   ├── folder-picker.mjs           # 原生文件夹选择器与面板目录浏览
+│   ├── obsidian-prism-compat.mjs   # obsidian-prism 插件配置探测与主题令牌兼容
 │   ├── state-store.mjs             # 会话映射、列表快照与认主配对持久化
 │   └── config.mjs                  # 配置加载、默认值与原子保存
 ├── ui/                             # MCP App 控制台前端源码

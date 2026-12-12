@@ -17,6 +17,7 @@ import {
 import { signWebhookValidation } from './crypto-ed25519.mjs';
 import { getQuickFolders, listSubdirectories, pickFolderNative } from './folder-picker.mjs';
 import { QQApiClient, splitMessageChunks } from './qq-api.mjs';
+import { detectObsidianPrism } from './obsidian-prism-compat.mjs';
 import { QQBindManager } from './qq-qr-bind.mjs';
 import { StateStore } from './state-store.mjs';
 
@@ -404,6 +405,7 @@ async function buildDashboardData() {
     defaultChannelContextPrompt: DEFAULT_CHANNEL_CONTEXT_PROMPT,
     defaultSessionFolderPath: DEFAULT_SESSION_FOLDER_PATH,
     antigravityProjects: listAntigravityProjects({ includeSidecars: false }),
+    obsidianPrism: detectObsidianPrism(),
     quickFolders: getQuickFolders(
       config.behavior?.sessionFolderPath || DEFAULT_SESSION_FOLDER_PATH
     ),
