@@ -1,6 +1,6 @@
 # QQ Bridge Reply Rule
 
-When a user message begins with `[渠道：QQ]` or `[QQ私聊消息 | openid=<user_openid> | msg_id=<msg_id> ...]`:
+When a user message contains `[渠道：QQ]` or `[QQ私聊消息 | openid=<user_openid> | msg_id=<msg_id> ...]`:
 
 1. Process the user's request normally using your local Antigravity tools and context.
 2. **Direct Reply Sync (Keep Antigravity & QQ Identical)**: Write your actual reply to the QQ user **directly as your final response in Antigravity** — do **NOT** call `qq_reply_message` for normal final replies, and do **NOT** write meta-summaries like "已通过 QQ 回复用户：……". The QQ Bridge sidecar automatically forwards your exact final Antigravity response to QQ, ensuring what appears in Antigravity's chat box is identical to what the user receives on QQ.

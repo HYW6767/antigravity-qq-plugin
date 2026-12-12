@@ -1277,14 +1277,15 @@ export class QQBridgeCore {
     let title = session?.title || null;
     let projectId = session?.projectId || projectLabel;
 
-    const promptSections = [
-      behavior.channelContextPrompt,
-      `[QQ私聊消息 | openid=${openid} | msg_id=${msgId}${behavior.sessionFolderPath ? ` | workspace=${behavior.sessionFolderPath}` : ''}]`,
-    ];
+    const promptSections = [promptBody];
     if (attachments.length > 0) {
       promptSections.push(formatAttachmentsBlock(attachments));
     }
-    promptSections.push(promptBody);
+    promptSections.push(
+      '---',
+      `[QQ私聊消息 | openid=${openid} | msg_id=${msgId}${behavior.sessionFolderPath ? ` | workspace=${behavior.sessionFolderPath}` : ''}]`,
+      behavior.channelContextPrompt
+    );
     const formattedPrompt = promptSections.join('\n');
 
     let baselineStep = -1;

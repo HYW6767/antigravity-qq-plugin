@@ -234,6 +234,7 @@ test('channelContextPrompt and sessionFolderPath are injected and diagnostics tr
   });
 
   assert.equal(created.length, 1);
+  assert.ok(created[0].prompt.startsWith('检查状态\n'));
   assert.ok(created[0].prompt.includes(DEFAULT_CHANNEL_CONTEXT_PROMPT));
   assert.ok(created[0].prompt.includes('workspace=F:\\Projects\\demo-app'));
 
