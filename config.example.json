@@ -1,0 +1,43 @@
+{
+  "qq": {
+    "appId": "YOUR_QQ_BOT_APP_ID",
+    "clientSecret": "YOUR_QQ_BOT_APP_SECRET",
+    "botUin": "",
+    "mode": "webhook",
+    "sandbox": false,
+    "webhook": {
+      "host": "127.0.0.1",
+      "port": 18765,
+      "path": "/qq/webhook"
+    }
+  },
+  "security": {
+    "allowedOpenIds": [],
+    "allowAllWhenEmpty": false
+  },
+  "permissions": {
+    "preset": "turbo"
+  },
+  "behavior": {
+    "allowOtherSessionsPush": true,
+    "attachmentMergeWindowMs": 10000,
+    "autoProcessAttachmentsOnTimeout": true,
+    "maxReplyChars": 1500,
+    "replyAggregateSilenceMs": 1500,
+    "channelContextPrompt": "[渠道：QQ] 你在和 QQ 上的用户对话，对方在手机上，看不到这台电脑的屏幕和文件系统。不要让他去\"打开某个路径\"或\"看某个文件\"。需要给他看东西时，直接发送：图片或视频会显示成照片/视频，其他文件会作为附件发过去。回复尽量简短，适合手机阅读。少使用markdown语法，用户无法渲染",
+    "sessionFolderPath": ""
+  },
+  "antigravity": {
+    "defaultModel": "flash",
+    "defaultReasoningLevel": "medium",
+    "projectId": "",
+    "conversationTitlePrefix": "[QQ] ",
+    "autoFallbackReply": true,
+    "pollIntervalMs": 1500,
+    "maxWaitMs": 240000
+  },
+  "ipc": {
+    "host": "127.0.0.1",
+    "port": 18766
+  }
+}

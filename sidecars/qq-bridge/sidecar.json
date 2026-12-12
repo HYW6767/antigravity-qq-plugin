@@ -1,0 +1,7 @@
+{
+  "display_name": "QQ Bridge Sidecar",
+  "description": "Receives QQ Official Bot C2C messages (Webhook or WebSocket) and bridges them to local Antigravity conversations.",
+  "command": "node",
+  "args": ["../../src/sidecar-entry.mjs"],
+  "restart_policy": "on-failure"
+}

@@ -1,0 +1,21 @@
+{
+  "name": "antigravity-qq-bridge",
+  "version": "1.0.0",
+  "description": "Antigravity plugin that bridges QQ Official Bot API (C2C) to your local Antigravity instance.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build:ui": "node scripts/build-ui.mjs",
+    "start": "node src/sidecar-entry.mjs",
+    "mcp": "node src/mcp-server.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^1.0.0",
+    "esbuild": "^0.25.0",
+    "qrcode-generator": "^1.4.4"
+  }
+}
