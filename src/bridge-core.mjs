@@ -242,7 +242,7 @@ export class QQBridgeCore {
       'sys',
       'config_reloaded',
       null,
-      `配置已热更新（权限预设=${this.getPermissionPreset().id}，跨会话推送=${this.getBehavior().allowOtherSessionsPush ? '开' : '关'}，附件合并=${this.getBehavior().attachmentMergeWindowMs}ms，字数上限=${this.getBehavior().maxReplyChars}）`
+      `配置已热更新（跨会话推送=${this.getBehavior().allowOtherSessionsPush ? '开' : '关'}，附件合并=${this.getBehavior().attachmentMergeWindowMs}ms，字数上限=${this.getBehavior().maxReplyChars}）`
     );
   }
 
@@ -1087,13 +1087,13 @@ export class QQBridgeCore {
             'sys',
             'new_conversation',
             openid,
-            `新建对话 "${title}" (${toShortId(convId)})，待用权限预设=${preset.id}`
+            `新建对话 "${title}" (${toShortId(convId)})`
           );
           await this.sendReply({
             openid,
             msgId,
             forceText: true,
-            content: `已新建对话：${title}  ${toShortId(convId)}\n项目：${projectLabel}\n权限预设：${preset.name}\n直接发送消息即可开始对话。`,
+            content: `已新建对话：${title}  ${toShortId(convId)}\n项目：${projectLabel}\n直接发送消息即可开始对话。`,
           });
           return { handled: true, command: '/new', conversationId: convId };
         } catch {
@@ -1112,7 +1112,7 @@ export class QQBridgeCore {
         openid,
         msgId,
         forceText: true,
-        content: `已准备好新建对话「${title}」（默认项目：${projectLabel}，权限预设：${preset.name}），下一条消息将自动创建。`,
+        content: `已准备好新建对话「${title}」（默认项目：${projectLabel}），下一条消息将自动创建。`,
       });
       return { handled: true, command: '/new' };
     }
@@ -1128,7 +1128,7 @@ export class QQBridgeCore {
       openid,
       msgId,
       forceText: true,
-      content: `已重置当前对话。下一条消息将在默认项目（${projectLabel}）中新建对话（权限预设：${preset.name}），并根据你的聊天内容自动生成标题。`,
+      content: `已重置当前对话。下一条消息将在默认项目（${projectLabel}）中新建对话，并根据你的聊天内容自动生成标题。`,
     });
     return { handled: true, command: '/new' };
   }
@@ -1164,7 +1164,6 @@ export class QQBridgeCore {
       `- 标题：${title}`,
       `- 会话 ID：${session?.conversationId ? `${toShortId(session.conversationId)} (${session.conversationId})` : '（尚未建立，发消息自动创建）'}`,
       `- 所属项目：${projectName}`,
-      `- 权限预设：${presetStatus}`,
       `- 运行状态：${runState}`,
       `- 当前模型：${model}`,
       `- 推理等级：${reasoningLevel}`,
