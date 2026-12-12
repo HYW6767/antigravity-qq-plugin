@@ -2,7 +2,18 @@
   "mcpServers": {
     "qq-bridge-mcp": {
       "command": "node",
-      "args": ["${PLUGIN_ROOT}/src/mcp-server.mjs"]
+      "args": ["${PLUGIN_ROOT}/src/mcp-server.mjs"],
+      "tools": {
+        "qq_reply_message": {
+          "eager": true
+        },
+        "qq_send_file": {
+          "eager": true
+        },
+        "qq_get_status": {
+          "eager": true
+        }
+      }
     }
   }
 }

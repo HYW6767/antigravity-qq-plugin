@@ -85,12 +85,21 @@ test('PreToolUse hook enforces turbo (allow), readonly (deny), and desktop pass-
     });
     assert.equal(turboRes.decision, 'allow');
 
-    // 3. QQ readonly session -> allow read_file, deny run_command
+    // 3. QQ readonly session -> allow read_file & call_mcp_tool(qq_reply_message), deny run_command
     const roRead = await evaluatePreToolUse({
       conversationId: 'conv-ro-1',
       toolCall: { name: 'read_file', args: { Path: 'README.md' } },
     });
     assert.equal(roRead.decision, 'allow');
+
+    const roMcpReply = await evaluatePreToolUse({
+      conversationId: 'conv-ro-1',
+      toolCall: {
+        name: 'call_mcp_tool',
+        args: { ServerName: '"qq-bridge_qq-bridge-mcp"', ToolName: '"qq_reply_message"' },
+      },
+    });
+    assert.equal(roMcpReply.decision, 'allow');
 
     const roCmd = await evaluatePreToolUse({
       conversationId: 'conv-ro-1',

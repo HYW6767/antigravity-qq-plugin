@@ -40,19 +40,23 @@ const MUTATING_OR_COMMAND_TOOLS = new Set([
   'manage_task',
 ]);
 
-function normalizeToolName(name = '') {
-  const raw = String(name).trim();
+function normalizeToolName(toolCall = {}) {
+  const raw = String(toolCall?.name || '').trim();
+  const mcpInner = String(toolCall?.args?.ToolName || '')
+    .replace(/^"+|"+$/g, '')
+    .trim();
+  const candidate = raw === 'call_mcp_tool' && mcpInner ? mcpInner : raw;
   // Strip MCP server prefix if present (e.g. mcp_qq-bridge_qq-bridge-mcp_qq_reply_message)
-  if (raw.endsWith('qq_reply_message')) return 'qq_reply_message';
-  if (raw.endsWith('qq_send_file')) return 'qq_send_file';
-  if (raw.endsWith('qq_get_status')) return 'qq_get_status';
-  return raw;
+  if (candidate.endsWith('qq_reply_message')) return 'qq_reply_message';
+  if (candidate.endsWith('qq_send_file')) return 'qq_send_file';
+  if (candidate.endsWith('qq_get_status')) return 'qq_get_status';
+  return candidate;
 }
 
 export async function evaluatePreToolUse(hookInput, { fetchImpl = fetch } = {}) {
   const conversationId = hookInput?.conversationId || '';
   const toolCall = hookInput?.toolCall || {};
-  const toolName = normalizeToolName(toolCall.name || '');
+  const toolName = normalizeToolName(toolCall);
 
   if (!conversationId || !toolName) {
     return { decision: 'allow' };
