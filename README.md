@@ -49,9 +49,9 @@
 
 > [!NOTE]
 > **关于「极速权限 / 自动审批」的说明（重要）**
-> - 目前 Antigravity 公开的建会话接口（`ConversationService/CreateConversation` / `agentapi`）**不支持在创建新会话时直接指定「极速」审批模式**，且平台级的沙箱越界、工作区外文件访问和 MCP 首次授权弹窗均由 Antigravity 自身强制控制，插件无法自动绕过。因此本插件的 UI 中**不提供“自动设置会话权限预设”选项**。
-> - 如果你希望在手机 QQ 远程使用时减少电脑端弹窗确认，请直接在 **Antigravity 桌面端** 中配置：
->   1. 在左侧项目列表打开 QQ 对应的工作区项目（默认 `qq-workspace`），在项目/全局设置中按需调整执行与审批策略；
+> - 目前 Antigravity 公开的建会话接口（`ConversationService/CreateConversation` / `agentapi`）**不支持在创建新会话时直接指定输入框右下角的「极速」审批模式**，且平台级的沙箱越界、工作区外文件访问和 MCP 首次授权弹窗均由 Antigravity 自身强制控制，插件无法自动绕过。因此本插件的 UI 中**不提供“自动设置会话权限预设”选项**。
+> - 如果你希望在手机 QQ 远程使用时减少电脑端弹窗确认：
+>   1. 可在 Antigravity 桌面端**全局设置（设置 → 通用常规）**或对应对话**输入框右下角的权限盾牌（`极速` 等）**中手动调整审批策略；
 >   2. 首次在 QQ 对话中触发 `qq_reply_message`、`qq_send_file` 等 MCP 工具确认弹窗时，点击一次 **「总是允许（Always Allow）」**，之后即可记住授权。
 
 ---
