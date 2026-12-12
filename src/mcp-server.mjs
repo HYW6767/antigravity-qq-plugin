@@ -2,6 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import {
+  ensureProjectForFolder,
+  isHiddenSidecarProject,
+  listAntigravityProjects,
+} from './antigravity-projects.mjs';
+import {
   DEFAULT_CHANNEL_CONTEXT_PROMPT,
   DEFAULT_SESSION_FOLDER_PATH,
   loadConfig,
@@ -403,6 +408,7 @@ async function buildDashboardData() {
     permissionPresets: PERMISSION_PRESETS,
     defaultChannelContextPrompt: DEFAULT_CHANNEL_CONTEXT_PROMPT,
     defaultSessionFolderPath: DEFAULT_SESSION_FOLDER_PATH,
+    antigravityProjects: listAntigravityProjects({ includeSidecars: false }),
     quickFolders: getQuickFolders(
       config.behavior?.sessionFolderPath || DEFAULT_SESSION_FOLDER_PATH
     ),
@@ -419,7 +425,9 @@ async function buildDashboardData() {
       allowAllWhenEmpty: Boolean(config.security.allowAllWhenEmpty),
       defaultModel: config.antigravity.defaultModel || 'flash',
       defaultReasoningLevel: config.antigravity.defaultReasoningLevel || 'medium',
-      projectId: config.antigravity.projectId || '',
+      projectId: isHiddenSidecarProject(config.antigravity.projectId)
+        ? ''
+        : config.antigravity.projectId || '',
       autoFallbackReply: Boolean(config.antigravity.autoFallbackReply),
       ipcPort: config.ipc.port,
       permissionPreset: config.permissions?.preset || 'turbo',
@@ -567,6 +575,19 @@ export async function handleToolCall(name, args = {}) {
     }
     if (typeof args.sessionFolderPath === 'string') {
       next.behavior.sessionFolderPath = args.sessionFolderPath.trim();
+      if (next.behavior.sessionFolderPath) {
+        try {
+          const ensured = ensureProjectForFolder(next.behavior.sessionFolderPath);
+          if (ensured?.id && (!next.antigravity.projectId || isHiddenSidecarProject(next.antigravity.projectId))) {
+            next.antigravity.projectId = ensured.id;
+          }
+        } catch {
+          // Non-fatal
+        }
+      }
+    }
+    if (isHiddenSidecarProject(next.antigravity.projectId)) {
+      next.antigravity.projectId = '';
     }
 
     const saved = saveConfig(next, configPath);

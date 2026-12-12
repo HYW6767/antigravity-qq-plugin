@@ -1,0 +1,16 @@
+{
+  "qq-bridge-permissions": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|write_to_file|edit_file|replace_file_content|multi_replace_file_content|delete_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node src/permission-hook.mjs",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

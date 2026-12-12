@@ -15,6 +15,7 @@ $itemsToCopy = @(
   "plugin.json",
   "package.json",
   "mcp_config.json",
+  "hooks.json",
   "config.example.json",
   "README.md",
   "src",

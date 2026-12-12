@@ -177,9 +177,6 @@ export function loadConfig(configPath = resolveConfigPath()) {
   if (process.env.QQ_IPC_PORT) {
     merged.ipc.port = Number(process.env.QQ_IPC_PORT);
   }
-  if (!merged.antigravity.projectId && process.env.ANTIGRAVITY_PROJECT_ID) {
-    merged.antigravity.projectId = process.env.ANTIGRAVITY_PROJECT_ID;
-  }
   if (!merged.behavior.sessionFolderPath) {
     merged.behavior.sessionFolderPath = DEFAULT_SESSION_FOLDER_PATH;
   }

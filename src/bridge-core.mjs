@@ -1,6 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  ensureProjectForFolder,
+  getProjectDisplayName,
+  isHiddenSidecarProject,
+} from './antigravity-projects.mjs';
+import {
   DEFAULT_CHANNEL_CONTEXT_PROMPT,
   DEFAULT_MODELS,
   DEFAULT_SESSION_FOLDER_PATH,
@@ -70,11 +75,23 @@ function getConversationTitle(conv) {
 }
 
 function getConversationFolder(conv) {
-  return (
-    conv?.metadata?.projectId ||
-    conv?.annotations?.conversationGroupId ||
-    '默认工作区'
-  );
+  if (conv?.metadata?.projectId) {
+    return getProjectDisplayName(conv.metadata.projectId);
+  }
+  return conv?.annotations?.conversationGroupId || '默认工作区';
+}
+
+function summarizeToolArgs(toolName, args = {}) {
+  if (!args || typeof args !== 'object') return '';
+  if (args.CommandLine) return `命令：${String(args.CommandLine).slice(0, 260)}`;
+  if (args.Path) return `路径：${String(args.Path)}`;
+  if (args.TargetFile) return `文件：${String(args.TargetFile)}`;
+  try {
+    const json = JSON.stringify(args);
+    return json.length > 260 ? `${json.slice(0, 260)}…` : json;
+  } catch {
+    return '';
+  }
 }
 
 function formatRunState(runState) {
@@ -130,6 +147,9 @@ export class QQBridgeCore {
     this.activeControllers = new Map(); // openid -> AbortController
     this.pendingAttachments = new Map(); // openid -> { attachments: [], lastMsgId, timer }
     this.replyBuffers = new Map(); // openid -> { parts: [], msgId, timer, resolvers: [] }
+    this.pendingApprovals = new Map(); // openid -> Array<{ seq, conversationId, toolName, resolve, timer }>
+    this.sessionAllowedTools = new Map(); // conversationId -> Set<toolName>
+    this.approvalSeq = 0;
 
     this._loadPersistedLogs();
     this._recordLog('info', 'sys', 'startup', null, `QQ Bridge 已启动 (mode=${config.qq.mode})`);
@@ -249,11 +269,193 @@ export class QQBridgeCore {
     return resolvePermissionPreset(this.config.permissions?.preset || 'turbo');
   }
 
+  /**
+   * Resolve the real Antigravity left-sidebar project for new QQ conversations.
+   * Never uses hidden sidecar-internal projects; automatically registers
+   * `behavior.sessionFolderPath` as a visible Antigravity project if needed.
+   */
+  resolveTargetProject() {
+    const configuredId = String(this.config.antigravity?.projectId || '').trim();
+    if (configuredId && !isHiddenSidecarProject(configuredId)) {
+      return {
+        id: configuredId,
+        name: getProjectDisplayName(configuredId),
+      };
+    }
+    const folderPath = this.getBehavior().sessionFolderPath;
+    if (folderPath) {
+      try {
+        const proj = ensureProjectForFolder(folderPath);
+        if (proj?.id) {
+          return { id: proj.id, name: proj.name || folderPath };
+        }
+      } catch (err) {
+        this._recordLog(
+          'warn',
+          'sys',
+          'project_register_warn',
+          null,
+          `自动注册左侧项目失败（${folderPath}）：${err.message}`
+        );
+      }
+    }
+    return { id: undefined, name: folderPath || '默认工作区' };
+  }
+
   getDefaultProjectLabel() {
+    const configuredId = String(this.config.antigravity?.projectId || '').trim();
+    if (configuredId && !isHiddenSidecarProject(configuredId)) {
+      return getProjectDisplayName(configuredId);
+    }
     const behavior = this.getBehavior();
-    if (this.config.antigravity?.projectId) return this.config.antigravity.projectId;
-    if (behavior.sessionFolderPath) return behavior.sessionFolderPath;
+    if (behavior.sessionFolderPath) {
+      return path.basename(behavior.sessionFolderPath) || behavior.sessionFolderPath;
+    }
     return '默认工作区';
+  }
+
+  /**
+   * Called by PreToolUse hook via /ipc/approval-request when a QQ session needs
+   * interactive permission confirmation on the user's phone.
+   */
+  async requestToolApproval({ conversationId, toolCall, cwd = '', timeoutMs = 150_000 }) {
+    const toolName = String(toolCall?.name || 'unknown_tool');
+    const sessions = Object.entries(this.store.listSessions());
+    const matched = sessions.find(([, s]) => s && s.conversationId === conversationId);
+    if (!matched) {
+      return { decision: 'ask', reason: '未匹配到对应的 QQ 会话' };
+    }
+    const [openid, session] = matched;
+
+    const allowedSet = this.sessionAllowedTools.get(conversationId);
+    if (allowedSet && allowedSet.has(toolName)) {
+      this._recordLog('info', 'sys', 'approval_auto_session', openid, `本会话已记住放行 ${toolName}`);
+      return { decision: 'allow', reason: `已在 QQ 手机端设置本会话总是允许 ${toolName}` };
+    }
+
+    this.approvalSeq += 1;
+    const seq = this.approvalSeq;
+    const summary = summarizeToolArgs(toolName, toolCall?.args);
+
+    const promptLines = [
+      `⚠️ 权限确认请求 (#${seq})`,
+      `工具：${toolName}`,
+      summary ? summary : null,
+      cwd ? `目录：${cwd}` : null,
+      '',
+      '请在 2 分钟内回复：',
+      'y 或 允许 — 仅本次放行',
+      'a 或 总是允许 — 本会话放行此类工具',
+      'n 或 拒绝 — 拒绝执行',
+    ].filter((l) => l !== null);
+
+    try {
+      await this.sendReply({
+        openid,
+        msgId: session.lastMsgId,
+        forceText: true,
+        content: promptLines.join('\n'),
+      });
+      this._recordLog('info', 'out', 'approval_pushed', openid, `已推送权限确认 (#${seq})：${toolName}`);
+    } catch (err) {
+      this._recordLog('error', 'out', 'approval_push_failed', openid, `推送权限确认失败：${err.message}`);
+      return { decision: 'ask', reason: `推送确认到 QQ 失败：${err.message}` };
+    }
+
+    return new Promise((resolve) => {
+      const queue = this.pendingApprovals.get(openid) || [];
+      const item = {
+        seq,
+        conversationId,
+        toolName,
+        resolve: null,
+        timer: null,
+      };
+
+      const finish = (decisionObj) => {
+        if (item.timer) clearTimeout(item.timer);
+        const cur = this.pendingApprovals.get(openid) || [];
+        const remaining = cur.filter((x) => x.seq !== seq);
+        if (remaining.length > 0) this.pendingApprovals.set(openid, remaining);
+        else this.pendingApprovals.delete(openid);
+        resolve(decisionObj);
+      };
+
+      item.resolve = finish;
+      item.timer = setTimeout(() => {
+        this._recordLog('warn', 'sys', 'approval_timeout', openid, `权限确认 (#${seq}) 超时，回退至电脑端`);
+        Promise.resolve(
+          this.sendReply({
+            openid,
+            msgId: this.store.getSession(openid)?.lastMsgId,
+            forceText: true,
+            content: `⏱️ 权限确认 (#${seq}) 超时，已回退到电脑端确认。`,
+          })
+        ).catch(() => {});
+        finish({ decision: 'ask', reason: 'QQ 手机端确认超时，回退到电脑端确认' });
+      }, timeoutMs);
+
+      queue.push(item);
+      this.pendingApprovals.set(openid, queue);
+    });
+  }
+
+  async _tryHandleApprovalReply({ openid, msgId, rawContent }) {
+    const queue = this.pendingApprovals.get(openid);
+    if (!queue || queue.length === 0) return null;
+
+    const match = rawContent.match(
+      /^(y|yes|允许|同意|通过|确认|放行|a|always|总是允许|本次会话允许|n|no|拒绝|不同意|取消)(?:\s+#?(\d+))?$/i
+    );
+    if (!match) return null;
+
+    const word = match[1].toLowerCase();
+    const explicitSeq = match[2] ? Number(match[2]) : null;
+    const item = explicitSeq ? queue.find((x) => x.seq === explicitSeq) : queue[0];
+    if (!item) return null;
+
+    // Refresh lastMsgId so subsequent agent reply has a fresh passive reply token
+    this.store.setSession(openid, { lastMsgId: msgId });
+
+    if (['a', 'always', '总是允许', '本次会话允许'].includes(word)) {
+      let set = this.sessionAllowedTools.get(item.conversationId);
+      if (!set) {
+        set = new Set();
+        this.sessionAllowedTools.set(item.conversationId, set);
+      }
+      set.add(item.toolName);
+      this._recordLog('info', 'in', 'approval_always', openid, `QQ 手机端总是允许 ${item.toolName} (#${item.seq})`);
+      await this.sendReply({
+        openid,
+        msgId,
+        forceText: true,
+        content: `✅ 已允许并记住本会话放行 ${item.toolName} (#${item.seq})。`,
+      });
+      item.resolve({ decision: 'allow', reason: '已在 QQ 手机端选择本会话总是允许' });
+      return { handled: true, command: 'approval_reply', decision: 'allow', always: true };
+    }
+
+    if (['y', 'yes', '允许', '同意', '通过', '确认', '放行'].includes(word)) {
+      this._recordLog('info', 'in', 'approval_allow', openid, `QQ 手机端允许 ${item.toolName} (#${item.seq})`);
+      await this.sendReply({
+        openid,
+        msgId,
+        forceText: true,
+        content: `✅ 已允许执行 ${item.toolName} (#${item.seq})。`,
+      });
+      item.resolve({ decision: 'allow', reason: '已在 QQ 手机端确认放行' });
+      return { handled: true, command: 'approval_reply', decision: 'allow' };
+    }
+
+    this._recordLog('info', 'in', 'approval_deny', openid, `QQ 手机端拒绝 ${item.toolName} (#${item.seq})`);
+    await this.sendReply({
+      openid,
+      msgId,
+      forceText: true,
+      content: `❌ 已拒绝执行 ${item.toolName} (#${item.seq})。`,
+    });
+    item.resolve({ decision: 'deny', reason: '用户在 QQ 手机端拒绝了该操作' });
+    return { handled: true, command: 'approval_reply', decision: 'deny' };
   }
 
   getAvailableModels() {
@@ -676,6 +878,12 @@ export class QQBridgeCore {
       return this._handleAttachmentOnlyMessage({ openid, msgId, attachments });
     }
 
+    // Handle pending permission approval replies from mobile QQ (y/允许, a/总是允许, n/拒绝)
+    const approvalHandled = await this._tryHandleApprovalReply({ openid, msgId, rawContent });
+    if (approvalHandled) {
+      return approvalHandled;
+    }
+
     // Slash commands (execute immediately without consuming attachment buffer unless normal chat)
     if (rawContent === '/help') {
       await this.sendReply({ openid, msgId, forceText: true, content: HELP_TEXT });
@@ -844,8 +1052,9 @@ export class QQBridgeCore {
   }
 
   async _handleNew({ openid, msgId, title }) {
-    const defaultProjectId = this.config.antigravity.projectId || '';
-    const projectLabel = this.getDefaultProjectLabel();
+    const targetProject = this.resolveTargetProject();
+    const defaultProjectId = targetProject.id || '';
+    const projectLabel = targetProject.name;
     const session = this.store.getSession(openid);
     const model = session?.model || this.config.antigravity.defaultModel || 'flash';
     const reasoningLevel =
@@ -972,6 +1181,14 @@ export class QQBridgeCore {
       this.activeControllers.delete(openid);
     }
 
+    // Reject any pending mobile permission approvals immediately so hook unblocks
+    const pendingList = this.pendingApprovals.get(openid);
+    if (pendingList && pendingList.length > 0) {
+      for (const item of [...pendingList]) {
+        item.resolve({ decision: 'deny', reason: '用户执行了 /cancel 中断任务' });
+      }
+    }
+
     if (!session?.conversationId) {
       await this.sendReply({
         openid,
@@ -1002,8 +1219,9 @@ export class QQBridgeCore {
   }
 
   async _handleList({ openid, msgId, showAll }) {
-    const defaultProjectId = this.config.antigravity.projectId || '';
-    const projectLabel = this.getDefaultProjectLabel();
+    const targetProject = this.resolveTargetProject();
+    const defaultProjectId = targetProject.id || '';
+    const projectLabel = targetProject.name;
     const session = this.store.getSession(openid);
     const currentId = session?.conversationId || null;
 
@@ -1347,8 +1565,9 @@ export class QQBridgeCore {
     const model = session?.model || this.config.antigravity.defaultModel || 'flash';
     const reasoningLevel =
       session?.reasoningLevel || this.config.antigravity.defaultReasoningLevel || 'medium';
-    const defaultProjectId = this.config.antigravity.projectId || '';
-    const projectLabel = this.getDefaultProjectLabel();
+    const targetProject = this.resolveTargetProject();
+    const defaultProjectId = targetProject.id || '';
+    const projectLabel = targetProject.name;
 
     // Permission preset locks on the session's first turn
     const lockedPresetId = session?.lockedPermissionPreset || this.getPermissionPreset().id;
