@@ -449,23 +449,6 @@ async function handleCancelPairing() {
   }
 }
 
-async function handleSavePairBotUin() {
-  const input = document.getElementById('pair-bot-uin');
-  const botUin = String(input?.value || '').trim();
-  try {
-    const res = await callAppTool('qq_app_save_config', { botUin });
-    if (res?.structuredContent) {
-      updateDashboardState(res.structuredContent);
-    }
-    setToast(
-      'ok',
-      botUin ? `已更新机器人 QQ 号（${botUin}），扫码可直接打开机器人私聊` : '已清空机器人 QQ 号'
-    );
-  } catch (err) {
-    setToast('err', `保存失败：${err.message}`);
-  }
-}
-
 async function handleSaveConfig(e) {
   e.preventDefault();
   const form = e.currentTarget;
@@ -475,7 +458,6 @@ async function handleSaveConfig(e) {
   const payload = {
     appId: String(fd.get('appId') || '').trim(),
     clientSecret: String(fd.get('clientSecret') || '').trim(),
-    botUin: String(fd.get('botUin') || '').trim(),
     mode: String(fd.get('mode') || 'webhook'),
     sandbox: fd.get('sandbox') === 'on',
     webhookHost: String(fd.get('webhookHost') || '127.0.0.1').trim(),
@@ -788,10 +770,6 @@ function renderManualConfigCard(d) {
           </label>
           <input id="clientSecret" name="clientSecret" type="password" class="input mono" value="" placeholder="${cfg.hasSecret ? '留空表示保持已保存密钥不变' : '输入 AppSecret'}" />
         </div>
-        <div class="field">
-          <label for="botUin">机器人 QQ 号（可选，用于扫码直连）</label>
-          <input id="botUin" name="botUin" class="input mono" value="${esc(cfg.botUin || '')}" placeholder="可选" />
-        </div>
       </div>
 
       <div class="grid">
@@ -1046,17 +1024,6 @@ function renderSessionsTab(d) {
   const pairedDone = Boolean(pairing && pairing.pairedOpenId);
   const botName = d.sidecar.transportStatus?.botUsername || '机器人';
 
-  const botUin = d.config.botUin || '';
-  const qrPayload = botUin
-    ? `https://qun.qq.com/qunpro/robot/qunshare?robot_uin=${encodeURIComponent(botUin)}`
-    : codeActive
-      ? `/pair ${pairing.code}`
-      : '';
-
-  const frameContent = qrPayload
-    ? `<div class="qr-canvas">${makeQrSvg(qrPayload)}</div>`
-    : `<div class="qr-placeholder">${icon('sparkles', 'lg')}<span class="hint">开启一键认主<br/>生成配对码</span></div>`;
-
   let pairingStatusHtml = '<p class="hint">未开启绑定窗口时，陌生人的私聊会被自动拦截。</p>';
   if (pairedDone) {
     pairingStatusHtml = renderBanner(
@@ -1066,7 +1033,7 @@ function renderSessionsTab(d) {
   } else if (claimActive) {
     pairingStatusHtml = renderBanner(
       'info',
-      `<strong>等待认主中（有效期至 ${esc(formatTime(new Date(pairing.claimExpiresAt).toISOString()))}）</strong><br/>现在在手机 QQ 给「${esc(botName)}」发任意一句话即可自动绑定；或发送 <span class="mono">/pair ${esc(pairing.code)}</span>。`
+      `<strong>等待认主中（有效期至 ${esc(formatTime(new Date(pairing.claimExpiresAt).toISOString()))}）</strong><br/>现在直接在手机 QQ 给「${esc(botName)}」发任意一句话即可自动绑定；或发送备用配对码 <span class="mono">/pair ${esc(pairing.code)}</span>。`
     );
   } else if (codeActive) {
     pairingStatusHtml = renderBanner(
@@ -1079,34 +1046,30 @@ function renderSessionsTab(d) {
     <div class="stack">
       <div class="card">
         <div class="card-header">
-          <h2>${icon('sparkles')} 一键认主 & 扫码配对白名单</h2>
+          <h2>${icon('sparkles')} 一键认主白名单</h2>
           <p class="hint">
             开启 <strong>2 分钟一键认主窗口</strong> 后，直接在手机 QQ 给「${esc(botName)}」<strong>随便发一句话</strong>，即可自动将你的账号加入白名单并立即关闭窗口。
           </p>
         </div>
 
-        <div class="qr-layout">
-          <div class="qr-frame">${frameContent}</div>
-          <div class="stack">
-            ${pairingStatusHtml}
+        ${pairingStatusHtml}
 
-            <div class="actions">
-              <button type="button" id="btn-start-pairing" class="btn primary" ${state.busy ? 'disabled' : ''}>
-                ${icon('sparkles')}
-                <span>${claimActive ? '重新开启 2 分钟认主窗口' : '开启 2 分钟一键认主 / 生成配对码'}</span>
-              </button>
-              ${
-                claimActive || codeActive
-                  ? `<button type="button" id="btn-cancel-pairing" class="btn danger" ${state.busy ? 'disabled' : ''}>关闭窗口</button>`
-                  : ''
-              }
-            </div>
+        ${
+          (claimActive || codeActive) && pairing?.code
+            ? `<div class="code-box mono">备用配对指令：/pair ${esc(pairing.code)}</div>`
+            : ''
+        }
 
-            <div class="row-inline">
-              <input id="pair-bot-uin" class="input mono" value="${esc(botUin)}" placeholder="可选：填机器人 QQ 号，左侧二维码将扫码直达机器人私聊" />
-              <button type="button" id="btn-save-pair-bot-uin" class="btn" ${state.busy ? 'disabled' : ''}>更新二维码</button>
-            </div>
-          </div>
+        <div class="actions">
+          <button type="button" id="btn-start-pairing" class="btn primary" ${state.busy ? 'disabled' : ''}>
+            ${icon('sparkles')}
+            <span>${claimActive ? '重新开启 2 分钟认主窗口' : '开启 2 分钟一键认主 / 生成配对码'}</span>
+          </button>
+          ${
+            claimActive || codeActive
+              ? `<button type="button" id="btn-cancel-pairing" class="btn danger" ${state.busy ? 'disabled' : ''}>关闭窗口</button>`
+              : ''
+          }
         </div>
       </div>
 
@@ -1636,7 +1599,6 @@ function bindEvents() {
   });
   document.getElementById('btn-start-pairing')?.addEventListener('click', handleStartPairing);
   document.getElementById('btn-cancel-pairing')?.addEventListener('click', handleCancelPairing);
-  document.getElementById('btn-save-pair-bot-uin')?.addEventListener('click', handleSavePairBotUin);
   document.getElementById('btn-open-qq-portal')?.addEventListener('click', () => {
     app.openLink({ url: 'https://q.qq.com/qqbot/openclaw/index.html' }).catch(() => {});
   });
