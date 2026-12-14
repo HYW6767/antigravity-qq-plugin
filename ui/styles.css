@@ -1305,9 +1305,9 @@ input[type='number'].input {
 }
 
 .changelog-content {
-  margin-top: 10px;
+  margin-top: 4px;
   padding: 12px 14px;
-  max-height: 280px;
+  max-height: 360px;
   overflow-y: auto;
   border-radius: var(--r-lg);
   background: var(--ui-well);
@@ -1318,6 +1318,44 @@ input[type='number'].input {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.version-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.version-hero-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.version-hero-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-lg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ui-accent) 14%, var(--ui-surface-2));
+  border: 1px solid color-mix(in srgb, var(--ui-accent) 34%, var(--ui-border));
+  color: var(--ui-accent);
+  flex-shrink: 0;
+}
+
+.version-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ui-text);
 }
 
 .changelog-content h2 {

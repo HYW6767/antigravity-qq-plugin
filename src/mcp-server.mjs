@@ -424,6 +424,11 @@ async function buildDashboardData() {
     version: LOCAL_VERSION_INFO.version,
     repoUrl: REPO_URL,
     changelog: readLocalChangelog(PLUGIN_ROOT),
+    runtime: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      arch: process.arch,
+    },
     configPath,
     dataDir,
     validationErrors,

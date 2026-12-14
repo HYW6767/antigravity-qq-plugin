@@ -15,7 +15,7 @@ const initialHostTheme =
     : 'light';
 
 let state = {
-  tab: 'config', // 'config' | 'behavior' | 'sessions' | 'diagnostics'
+  tab: 'config', // 'config' | 'behavior' | 'sessions' | 'diagnostics' | 'about'
   connectMode: 'qr', // 'qr' | 'manual'
   logFilter: 'all', // 'all' | 'in' | 'out' | 'error'
   hostTheme: initialHostTheme,
@@ -82,6 +82,7 @@ const ICONS = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/>',
   shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/>',
+  tag: '<path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/><path d="M7 7h.01"/>',
 };
 
 function icon(name, extraClass = '') {
@@ -1319,55 +1320,6 @@ function renderDiagnosticsTab(d) {
       </div>
 
       <div class="card">
-        <div class="setting-row">
-          <div class="card-header">
-            <h2>${icon('refresh')} 版本与更新</h2>
-            <p class="hint">当前版本：<span class="mono">v${esc(d.version || '1.0.0')}</span>${state.updateCheck.result?.checkedAt ? ` · 上次检查：${esc(formatTime(state.updateCheck.result.checkedAt))}` : ''}</p>
-          </div>
-          <div class="actions">
-            <button type="button" id="btn-check-update" class="btn sm primary" ${state.updateCheck.loading || state.busy ? 'disabled' : ''}>
-              ${icon('refresh')}<span>${state.updateCheck.loading ? '正在检查…' : '检查更新'}</span>
-            </button>
-            ${
-              state.canOpenLinks && d.repoUrl
-                ? `<button type="button" id="btn-open-repo" class="btn sm">${icon('external-link')}<span>GitHub 仓库</span></button>`
-                : ''
-            }
-          </div>
-        </div>
-
-        ${
-          state.updateCheck.result
-            ? state.updateCheck.result.ok
-              ? state.updateCheck.result.hasUpdate
-                ? renderBanner(
-                    'warn',
-                    `发现新版本 <strong>v${esc(state.updateCheck.result.latestVersion)}</strong>（当前 v${esc(state.updateCheck.result.currentVersion)}）<br/>请在本地仓库执行：<span class="mono">${esc(state.updateCheck.result.updateHint)}</span>`
-                  )
-                : renderBanner(
-                    'ok',
-                    `当前已是最新版本 <strong>v${esc(state.updateCheck.result.currentVersion)}</strong>${state.updateCheck.result.latestCommit?.sha ? `（远程最新提交：<span class="mono">${esc(state.updateCheck.result.latestCommit.sha)}</span> ${esc(state.updateCheck.result.latestCommit.message)}）` : ''}。`
-                  )
-              : renderBanner('err', `检查更新失败：${esc(state.updateCheck.result.error || '网络异常')}`)
-            : ''
-        }
-
-        ${
-          state.updateCheck.result?.hasUpdate && state.updateCheck.result?.remoteChangelog
-            ? `<details class="changelog-details" open>
-                <summary>远程新版本更新日志</summary>
-                <div class="changelog-content">${renderChangelogHtml(state.updateCheck.result.remoteChangelog)}</div>
-              </details>`
-            : ''
-        }
-
-        <details class="changelog-details">
-          <summary>更新日志 (CHANGELOG)</summary>
-          <div class="changelog-content">${renderChangelogHtml(d.changelog || '')}</div>
-        </details>
-      </div>
-
-      <div class="card">
         <div class="filter-bar">
           <div class="mode-switch">
             <button type="button" class="mode-pill ${state.logFilter === 'all' ? 'active' : ''}" data-log-filter="all">全部 (${allLogs.length})</button>
@@ -1404,6 +1356,141 @@ function renderDiagnosticsTab(d) {
                 })
                 .join('')}</div>`
         }
+      </div>
+    </div>
+  `;
+}
+
+function renderAboutTab(d) {
+  const upd = state.updateCheck;
+  const res = upd.result;
+  const runtime = d.runtime || {};
+  const runtimeLabel = [
+    runtime.nodeVersion ? `Node.js ${runtime.nodeVersion}` : '',
+    runtime.platform ? `${runtime.platform}${runtime.arch ? ` / ${runtime.arch}` : ''}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  let updateStatusHtml = '';
+  if (res) {
+    if (res.ok) {
+      if (res.hasUpdate) {
+        updateStatusHtml = `
+          ${renderBanner(
+            'warn',
+            `发现新版本 <strong>v${esc(res.latestVersion)}</strong>（当前 v${esc(res.currentVersion)}）${res.publishedAt ? ` · 发布于 ${esc(formatTime(res.publishedAt))}` : ''}`
+          )}
+          <div class="code-box mono">${esc(res.updateHint)}</div>
+        `;
+      } else {
+        const extra = res.latestCommit?.sha
+          ? `（最新提交 <span class="mono">${esc(res.latestCommit.sha)}</span>：${esc(res.latestCommit.message)}）`
+          : res.source === 'release'
+            ? '（与 GitHub 最新 Release 一致）'
+            : '';
+        updateStatusHtml = renderBanner(
+          'ok',
+          `当前已是最新版本 <strong>v${esc(res.currentVersion)}</strong>${extra}`
+        );
+      }
+    } else {
+      updateStatusHtml = renderBanner(
+        'err',
+        `检查更新失败：${esc(res.error || '网络异常，请稍后重试')}`
+      );
+    }
+  }
+
+  return `
+    <div class="stack">
+      <div class="card">
+        <div class="version-hero">
+          <div class="version-hero-main">
+            <span class="version-hero-icon">${icon('tag', 'lg')}</span>
+            <div class="card-header">
+              <div class="version-hero-title">
+                <span>Antigravity QQ Bridge</span>
+                <span class="badge mono">v${esc(d.version || '1.0.0')}</span>
+                ${
+                  res?.ok
+                    ? res.hasUpdate
+                      ? `<span class="badge warn">可更新至 v${esc(res.latestVersion)}</span>`
+                      : '<span class="badge ok">已是最新</span>'
+                    : ''
+                }
+              </div>
+              <p class="hint">基于 QQ 官方机器人接口（C2C 私聊）的 Antigravity 原生桥接插件</p>
+            </div>
+          </div>
+
+          <div class="actions">
+            <button type="button" id="btn-check-update" class="btn primary" ${upd.loading || state.busy ? 'disabled' : ''}>
+              ${icon('refresh')}<span>${upd.loading ? '正在检查…' : '检查更新'}</span>
+            </button>
+            ${
+              state.canOpenLinks && res?.hasUpdate && res?.releaseUrl
+                ? `<button type="button" id="btn-open-release" class="btn">${icon('external-link')}<span>查看新版本</span></button>`
+                : ''
+            }
+            ${
+              state.canOpenLinks && d.repoUrl
+                ? `<button type="button" id="btn-open-repo" class="btn">${icon('external-link')}<span>GitHub 仓库</span></button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        ${updateStatusHtml}
+
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-key">插件名称</span>
+            <span class="kv-val mono">qq-bridge</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">当前版本</span>
+            <span class="kv-val mono">v${esc(d.version || '1.0.0')}</span>
+          </div>
+          ${
+            runtimeLabel
+              ? `<div class="kv-row"><span class="kv-key">运行环境</span><span class="kv-val mono">${esc(runtimeLabel)}</span></div>`
+              : ''
+          }
+          <div class="kv-row">
+            <span class="kv-key">Obsidian Prism</span>
+            <span class="kv-val mono">${esc(formatPrismSummary(d.obsidianPrism))}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">上次检查更新</span>
+            <span class="kv-val mono">${res?.checkedAt ? esc(formatTime(res.checkedAt)) : '尚未检查'}</span>
+          </div>
+          ${
+            d.repoUrl
+              ? `<div class="kv-row"><span class="kv-key">项目仓库</span><span class="kv-val mono">${esc(d.repoUrl)}</span></div>`
+              : ''
+          }
+        </div>
+      </div>
+
+      ${
+        res?.hasUpdate && res?.remoteChangelog
+          ? `<div class="card">
+              <div class="card-header">
+                <h2>${icon('sparkles')} 新版本更新内容（v${esc(res.latestVersion)}）</h2>
+                <p class="hint">来自 GitHub 远程仓库的最新变更记录。</p>
+              </div>
+              <div class="changelog-content">${renderChangelogHtml(res.remoteChangelog)}</div>
+            </div>`
+          : ''
+      }
+
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('terminal')} 更新日志 (CHANGELOG)</h2>
+          <p class="hint">记录当前已安装版本及历史版本的功能新增与问题修复。</p>
+        </div>
+        <div class="changelog-content">${renderChangelogHtml(d.changelog || '')}</div>
       </div>
     </div>
   `;
@@ -1450,7 +1537,8 @@ function render() {
   if (state.tab === 'config') bodyHtml = renderConfigTab(d);
   else if (state.tab === 'behavior') bodyHtml = renderBehaviorTab(d);
   else if (state.tab === 'sessions') bodyHtml = renderSessionsTab(d);
-  else bodyHtml = renderDiagnosticsTab(d);
+  else if (state.tab === 'diagnostics') bodyHtml = renderDiagnosticsTab(d);
+  else bodyHtml = renderAboutTab(d);
 
   root.innerHTML = `
     <div class="shell">
@@ -1459,7 +1547,7 @@ function render() {
           <span class="title-icon">${icon('message')}</span>
           <h1 class="title">QQ Bridge</h1>
           ${statusBadge}
-          <span class="badge subtle mono">v${esc(d.version || '1.0.0')}</span>
+          <button type="button" id="btn-header-version" class="badge subtle mono badge-btn" title="查看版本与更新">v${esc(d.version || '1.0.0')}</button>
           <span class="badge subtle mono">${esc(d.config.mode)}</span>
           ${d.obsidianPrism?.active ? '<span class="badge subtle">Prism</span>' : ''}
           ${
@@ -1488,6 +1576,9 @@ function render() {
         </button>
         <button type="button" class="tab ${state.tab === 'diagnostics' ? 'active' : ''}" data-tab="diagnostics">
           ${icon('activity')}<span>诊断</span>
+        </button>
+        <button type="button" class="tab ${state.tab === 'about' ? 'active' : ''}" data-tab="about">
+          ${icon('tag')}<span>版本与更新</span>
         </button>
       </div>
 
@@ -1620,8 +1711,18 @@ function bindEvents() {
       app.openLink({ url: state.dashboard.repoUrl }).catch(() => {});
     }
   });
+  document.getElementById('btn-open-release')?.addEventListener('click', () => {
+    const url = state.updateCheck.result?.releaseUrl || state.dashboard?.repoUrl;
+    if (url) {
+      app.openLink({ url }).catch(() => {});
+    }
+  });
+  document.getElementById('btn-header-version')?.addEventListener('click', () => {
+    state.tab = 'about';
+    render();
+  });
   document.getElementById('btn-header-update')?.addEventListener('click', () => {
-    state.tab = 'diagnostics';
+    state.tab = 'about';
     render();
   });
 }
