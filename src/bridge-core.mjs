@@ -11,7 +11,10 @@ import {
   DEFAULT_SESSION_FOLDER_PATH,
   saveConfig,
 } from './config.mjs';
+import { resolveModelQuery } from './model-matcher.mjs';
 import { DIRECT_UPLOAD_MAX_BYTES, MAX_QQ_UPLOAD_BYTES, splitMessageChunks } from './qq-api.mjs';
+
+export { resolveModelQuery };
 
 export const HELP_TEXT = [
   '可用指令：',
@@ -72,171 +75,6 @@ function formatAttachmentsBlock(attachments) {
     lines.push(`${idx + 1}. ${name} (${type})${url ? ` — ${url}` : ''}`);
   });
   return lines.join('\n');
-}
-
-function normalizeModelText(value) {
-  return String(value ?? '')
-    .toLowerCase()
-    .replace(/[\s_\-./()（）[\]【】·:]+/g, ' ')
-    .trim();
-}
-
-function compactModelText(value) {
-  return normalizeModelText(value).replace(/\s+/g, '');
-}
-
-function levenshteinDistance(a, b) {
-  if (a === b) return 0;
-  if (!a.length) return b.length;
-  if (!b.length) return a.length;
-  const prev = new Array(b.length + 1);
-  const curr = new Array(b.length + 1);
-  for (let j = 0; j <= b.length; j += 1) prev[j] = j;
-  for (let i = 1; i <= a.length; i += 1) {
-    curr[0] = i;
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
-    }
-    for (let j = 0; j <= b.length; j += 1) prev[j] = curr[j];
-  }
-  return prev[b.length];
-}
-
-function isSubsequence(needle, haystack) {
-  if (!needle || needle.length > haystack.length) return false;
-  let i = 0;
-  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
-    if (haystack[j] === needle[i]) i += 1;
-  }
-  return i === needle.length;
-}
-
-function isExplicitCustomModelId(raw) {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed || /\s/.test(trimmed)) return false;
-  if (!/^[a-z0-9][a-z0-9._:/-]{3,}$/i.test(trimmed)) return false;
-  return /[-/.]/.test(trimmed);
-}
-
-function scoreModelCandidate(queryNorm, queryCompact, queryTokens, model) {
-  const idNorm = normalizeModelText(model.id);
-  const idCompact = compactModelText(model.id);
-  const nameNorm = normalizeModelText(model.name);
-  const nameCompact = compactModelText(model.name);
-  const aliases = Array.isArray(model.aliases) ? model.aliases : [];
-  const aliasNorms = aliases.map((a) => normalizeModelText(a)).filter(Boolean);
-  const aliasCompacts = aliases.map((a) => compactModelText(a)).filter(Boolean);
-
-  const allNorms = [idNorm, nameNorm, ...aliasNorms].filter(Boolean);
-  const allCompacts = [idCompact, nameCompact, ...aliasCompacts].filter(Boolean);
-  const combinedNorm = allNorms.join(' ');
-
-  // Tier 1: Exact match (case-insensitive & separator-normalized)
-  if (
-    idNorm === queryNorm ||
-    idCompact === queryCompact ||
-    nameNorm === queryNorm ||
-    aliasNorms.includes(queryNorm) ||
-    aliasCompacts.includes(queryCompact)
-  ) {
-    return { score: 1000, fuzzy: false };
-  }
-
-  let best = 0;
-
-  // Tier 2: Prefix match (prefer tighter length match so "fl" prefers "flash" over "flash_lite")
-  for (const cand of [idCompact, ...aliasCompacts, nameCompact]) {
-    if (cand && queryCompact && cand.startsWith(queryCompact)) {
-      const tightness = Math.round((queryCompact.length / cand.length) * 150);
-      best = Math.max(best, 800 + tightness);
-    }
-  }
-
-  // Tier 3: Multi-token AND match (e.g. "flash lite", "深度 推理")
-  if (queryTokens.length > 1 && queryTokens.every((t) => combinedNorm.includes(t))) {
-    best = Math.max(best, 720);
-  }
-
-  // Tier 4: Substring match on id, aliases, or name
-  for (const cand of [idNorm, ...aliasNorms, nameNorm]) {
-    if (cand && queryNorm && cand.includes(queryNorm)) {
-      const tightness = Math.round((queryNorm.length / cand.length) * 60);
-      best = Math.max(best, 560 + tightness);
-    }
-  }
-
-  // Tier 5: Subsequence match on compact ASCII/alphanumeric terms (e.g. "flite" -> "flashlite")
-  if (queryCompact.length >= 2) {
-    for (const cand of [idCompact, ...aliasCompacts, nameCompact]) {
-      if (cand && isSubsequence(queryCompact, cand)) {
-        const ratio = queryCompact.length / cand.length;
-        if (ratio >= 0.4) {
-          best = Math.max(best, 420 + Math.round(ratio * 60));
-        }
-      }
-    }
-  }
-
-  // Tier 6: Typo tolerance via Levenshtein edit distance (ASCII/alphanumeric >= 3 chars)
-  if (/^[a-z0-9]{3,}$/.test(queryCompact)) {
-    const maxDist = queryCompact.length >= 6 ? 2 : 1;
-    for (const cand of [idCompact, ...aliasCompacts]) {
-      if (!/^[a-z0-9]+$/.test(cand)) continue;
-      const dist = levenshteinDistance(queryCompact, cand);
-      if (dist <= maxDist) {
-        best = Math.max(best, 340 - dist * 40);
-      }
-    }
-  }
-
-  return { score: best, fuzzy: best > 0 };
-}
-
-export function resolveModelQuery(query, models = DEFAULT_MODELS) {
-  const raw = String(query || '').trim();
-  const queryNorm = normalizeModelText(raw);
-  const queryCompact = compactModelText(raw);
-  const queryTokens = queryNorm ? queryNorm.split(' ').filter(Boolean) : [];
-
-  if (!queryNorm) {
-    return { status: 'empty' };
-  }
-
-  const scored = models
-    .map((model) => ({
-      model,
-      ...scoreModelCandidate(queryNorm, queryCompact, queryTokens, model),
-    }))
-    .sort((a, b) => b.score - a.score);
-
-  // 1. Exact preset match always wins (e.g. "flash-lite" -> flash_lite)
-  if (scored.length > 0 && scored[0].score >= 1000) {
-    return { status: 'matched', model: scored[0].model, fuzzy: false };
-  }
-
-  // 2. Preserve explicit custom full model IDs (e.g. "gemini-3.8-flash-high")
-  if (isExplicitCustomModelId(raw)) {
-    return { status: 'custom', modelId: raw };
-  }
-
-  // 3. Fuzzy preset match
-  const candidates = scored.filter((item) => item.score > 0);
-  if (candidates.length === 0) {
-    return { status: 'not_found' };
-  }
-
-  if (
-    candidates.length > 1 &&
-    candidates[0].score - candidates[1].score < 12
-  ) {
-    return {
-      status: 'ambiguous',
-      candidates: candidates.slice(0, 5).map((c) => c.model),
-    };
-  }
-
-  return { status: 'matched', model: candidates[0].model, fuzzy: true };
 }
 
 export class QQBridgeCore {
@@ -1416,7 +1254,9 @@ export class QQBridgeCore {
         lines.push(`${idx + 1}. ${m.name} (${m.id})${mark}`);
       });
       lines.push('');
-      lines.push('切换模型：/model <编号|关键词|完整模型id>（支持模糊匹配，如 fl / pro / lite / 极速）');
+      lines.push(
+        '切换模型：/model <编号|关键词|完整模型id>（支持周期表代号与中英文模糊匹配，如 fl / 氢 / 氖中 / Gemini4 氢 high）'
+      );
       await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
       return { handled: true, command: '/model' };
     }
@@ -1447,6 +1287,7 @@ export class QQBridgeCore {
       } else if (resolved.status === 'custom') {
         targetModelId = resolved.modelId;
         displayLabel = resolved.modelId;
+        fuzzyMatched = Boolean(resolved.fuzzy);
       } else if (resolved.status === 'ambiguous') {
         const lines = [`"${arg}" 匹配到多个模型，请发送编号或更精确的关键词：`];
         resolved.candidates.forEach((m) => {

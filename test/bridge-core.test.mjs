@@ -366,6 +366,65 @@ test('supports /model fuzzy matching (prefix, separators, subsequence, typos, Ch
   assert.match(sentMessages.at(-1).content, /未找到与/);
 });
 
+test('supports /model Chinese element/tier adaptation and case-insensitive normalization', async () => {
+  const { bridge, store, sentMessages } = makeDeps();
+
+  const cases = [
+    ['cn1', '/model Gemini4 氢 high', 'gemini-4-hydrogen-high'],
+    ['cn2', '/model Gemini4氢高', 'gemini-4-hydrogen-high'],
+    ['cn3', '/model 双子4 氢 高', 'gemini-4-hydrogen-high'],
+    ['cn4', '/model G4 氢 high', 'gemini-4-hydrogen-high'],
+    ['cn5', '/model GEMINI-4-HYGRODEN-HIGH', 'gemini-4-hydrogen-high'],
+    ['cn6', '/model Gemini 4 氖 中', 'gemini-4-neon-medium'],
+    ['cn7', '/model Gemini 4 Neon Medium', 'gemini-4-neon-medium'],
+    ['cn8', '/model GEMINI 3.8 FLASH HIGH', 'gemini-3.8-flash-high'],
+    ['cn9', '/model FLASH', 'flash'],
+    ['cn10', '/model Pro', 'pro'],
+    ['cn11', '/model Flash-Lite', 'flash_lite'],
+    ['cn12', '/model 氢', 'gemini-4-hydrogen'],
+    ['cn13', '/model 氢高', 'gemini-4-hydrogen-high'],
+    ['cn14', '/model 氢 high', 'gemini-4-hydrogen-high'],
+    ['cn15', '/model 氖', 'gemini-4-neon'],
+    ['cn16', '/model 氖中', 'gemini-4-neon-medium'],
+    ['cn17', '/model H', 'gemini-4-hydrogen'],
+    ['cn18', '/model Ne high', 'gemini-4-neon-high'],
+    ['cn19', '/model hygroden', 'gemini-4-hydrogen'],
+    ['cn20', '/model 碳', 'gemini-4-carbon'],
+    ['cn21', '/model C high', 'gemini-4-carbon-high'],
+    ['cn22', '/model 氩', 'gemini-4-argon'],
+    ['cn23', '/model Ar', 'gemini-4-argon'],
+    ['cn24', '/model 氢超高', 'gemini-4-hydrogen-xhigh'],
+  ];
+
+  for (const [id, content, expected] of cases) {
+    await bridge.handleDispatchEvent({
+      op: 0,
+      t: 'C2C_MESSAGE_CREATE',
+      id: `evt-${id}`,
+      d: { id, content, author: { user_openid: 'OPENID_OWNER' } },
+    });
+    assert.equal(store.getSession('OPENID_OWNER').model, expected, `Expected ${content} -> ${expected}`);
+  }
+
+  assert.match(sentMessages[0].content, /gemini-4-hydrogen-high/);
+
+  // Non-existent element codenames should be rejected without overwriting current model
+  for (const [id, content] of [
+    ['cn-bad1', '/model 氮'],
+    ['cn-bad2', '/model 氦'],
+    ['cn-bad3', '/model 氧'],
+  ]) {
+    await bridge.handleDispatchEvent({
+      op: 0,
+      t: 'C2C_MESSAGE_CREATE',
+      id: `evt-${id}`,
+      d: { id, content, author: { user_openid: 'OPENID_OWNER' } },
+    });
+    assert.equal(store.getSession('OPENID_OWNER').model, 'gemini-4-hydrogen-xhigh');
+    assert.match(sentMessages.at(-1).content, /未找到与/);
+  }
+});
+
 test('skips auto-fallback reply if MCP already replied to the msg_id', async () => {
   const { bridge, store, sentMessages, antigravity } = makeDeps();
   antigravity.waitUntilIdle = async () => {

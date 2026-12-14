@@ -116,6 +116,7 @@ qq-plugin/
 │   ├── webhook-server.mjs          # QQ Webhook 服务（Ed25519 验签）与本地 IPC
 │   ├── crypto-ed25519.mjs          # Ed25519 密钥派生与签名验签
 │   ├── folder-picker.mjs           # 原生文件夹选择器与面板目录浏览
+│   ├── model-matcher.mjs           # /model 中英文、周期表代号与大小写模糊匹配
 │   ├── obsidian-prism-compat.mjs   # obsidian-prism 插件配置探测与主题令牌兼容
 │   ├── state-store.mjs             # 会话映射、列表快照与认主配对持久化
 │   ├── update-checker.mjs          # GitHub 版本检查与本地更新日志读取
