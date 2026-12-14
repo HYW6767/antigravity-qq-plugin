@@ -24,6 +24,10 @@ let state = {
   toast: null, // { kind: 'ok' | 'err' | 'warn' | 'info', text: string }
   signResult: null,
   canOpenLinks: false,
+  updateCheck: {
+    loading: false,
+    result: null,
+  },
   qrBind: {
     status: 'idle', // 'idle' | 'loading' | 'pending' | 'completed' | 'expired' | 'error'
     taskId: null,
@@ -1160,7 +1164,7 @@ function renderSessionsTab(d) {
           <div class="cmd-row"><span class="cmd-key mono">/list all</span><span class="hint">列出全部会话夹，回复编号或名字进入</span></div>
           <div class="cmd-row"><span class="cmd-key mono">/switch &lt;编号&gt;</span><span class="hint">按编号切换（引用列表消息再回编号永不过期）</span></div>
           <div class="cmd-row"><span class="cmd-key mono">/switch &lt;id&gt;</span><span class="hint">按行尾 6 位 id 跨项目切换，例如 /switch e716f0</span></div>
-          <div class="cmd-row"><span class="cmd-key mono">/model &lt;名字&gt;</span><span class="hint">查看或切换模型（名字、编号或完整模型 id）</span></div>
+          <div class="cmd-row"><span class="cmd-key mono">/model &lt;名字&gt;</span><span class="hint">查看或切换模型（编号、模糊关键词如 fl/极速 或完整模型 id）</span></div>
           <div class="cmd-row"><span class="cmd-key mono">/current</span><span class="hint">显示当前绑定对话、项目与模型</span></div>
           <div class="cmd-row"><span class="cmd-key mono">/help</span><span class="hint">显示指令帮助</span></div>
         </div>
@@ -1175,6 +1179,85 @@ function formatPrismSummary(prism) {
   const ver = prism.version ? `v${prism.version} · ` : '';
   const motion = prism.batterySaver ? 'off (省电模式)' : prism.motionLevel || 'standard';
   return `已自动同步 (${ver}${prism.palette} / ${prism.accentTone} / ${prism.cornerStyle} / motion:${motion})`;
+}
+
+function renderInlineMarkdown(text) {
+  const escaped = esc(text);
+  return escaped
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function renderChangelogHtml(markdown) {
+  if (!markdown || !String(markdown).trim()) {
+    return '<p class="hint">暂无更新日志。</p>';
+  }
+  const lines = String(markdown).split(/\r?\n/);
+  const out = [];
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      out.push('</ul>');
+      inList = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line === '---') {
+      closeList();
+      continue;
+    }
+    if (line.startsWith('## ')) {
+      closeList();
+      out.push(`<h2>${renderInlineMarkdown(line.slice(3))}</h2>`);
+    } else if (line.startsWith('### ')) {
+      closeList();
+      out.push(`<h3>${renderInlineMarkdown(line.slice(4))}</h3>`);
+    } else if (line.startsWith('# ')) {
+      closeList();
+    } else if (line.startsWith('- ')) {
+      if (!inList) {
+        out.push('<ul>');
+        inList = true;
+      }
+      out.push(`<li>${renderInlineMarkdown(line.slice(2))}</li>`);
+    } else {
+      closeList();
+      out.push(`<p class="hint">${renderInlineMarkdown(line)}</p>`);
+    }
+  }
+  closeList();
+  return out.join('');
+}
+
+async function handleCheckUpdate() {
+  state.updateCheck = { ...state.updateCheck, loading: true };
+  render();
+  try {
+    const res = await app.callServerTool({
+      name: 'qq_app_check_update',
+      arguments: {},
+    });
+    const result = res?.structuredContent || null;
+    state.updateCheck = { loading: false, result };
+    if (result?.ok) {
+      if (result.hasUpdate) {
+        setToast('warn', `发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}）`);
+      } else {
+        setToast('ok', `当前已是最新版本 v${result.currentVersion}`);
+      }
+    } else {
+      setToast('err', `检查更新失败：${result?.error || '未知错误'}`);
+    }
+  } catch (err) {
+    state.updateCheck = {
+      loading: false,
+      result: { ok: false, error: err.message },
+    };
+    setToast('err', `检查更新失败：${err.message}`);
+  }
 }
 
 function renderDiagnosticsTab(d) {
@@ -1233,6 +1316,55 @@ function renderDiagnosticsTab(d) {
             <span class="kv-val mono">${esc(formatPrismSummary(d.obsidianPrism))}</span>
           </div>
         </div>
+      </div>
+
+      <div class="card">
+        <div class="setting-row">
+          <div class="card-header">
+            <h2>${icon('refresh')} 版本与更新</h2>
+            <p class="hint">当前版本：<span class="mono">v${esc(d.version || '1.0.0')}</span>${state.updateCheck.result?.checkedAt ? ` · 上次检查：${esc(formatTime(state.updateCheck.result.checkedAt))}` : ''}</p>
+          </div>
+          <div class="actions">
+            <button type="button" id="btn-check-update" class="btn sm primary" ${state.updateCheck.loading || state.busy ? 'disabled' : ''}>
+              ${icon('refresh')}<span>${state.updateCheck.loading ? '正在检查…' : '检查更新'}</span>
+            </button>
+            ${
+              state.canOpenLinks && d.repoUrl
+                ? `<button type="button" id="btn-open-repo" class="btn sm">${icon('external-link')}<span>GitHub 仓库</span></button>`
+                : ''
+            }
+          </div>
+        </div>
+
+        ${
+          state.updateCheck.result
+            ? state.updateCheck.result.ok
+              ? state.updateCheck.result.hasUpdate
+                ? renderBanner(
+                    'warn',
+                    `发现新版本 <strong>v${esc(state.updateCheck.result.latestVersion)}</strong>（当前 v${esc(state.updateCheck.result.currentVersion)}）<br/>请在本地仓库执行：<span class="mono">${esc(state.updateCheck.result.updateHint)}</span>`
+                  )
+                : renderBanner(
+                    'ok',
+                    `当前已是最新版本 <strong>v${esc(state.updateCheck.result.currentVersion)}</strong>${state.updateCheck.result.latestCommit?.sha ? `（远程最新提交：<span class="mono">${esc(state.updateCheck.result.latestCommit.sha)}</span> ${esc(state.updateCheck.result.latestCommit.message)}）` : ''}。`
+                  )
+              : renderBanner('err', `检查更新失败：${esc(state.updateCheck.result.error || '网络异常')}`)
+            : ''
+        }
+
+        ${
+          state.updateCheck.result?.hasUpdate && state.updateCheck.result?.remoteChangelog
+            ? `<details class="changelog-details" open>
+                <summary>远程新版本更新日志</summary>
+                <div class="changelog-content">${renderChangelogHtml(state.updateCheck.result.remoteChangelog)}</div>
+              </details>`
+            : ''
+        }
+
+        <details class="changelog-details">
+          <summary>更新日志 (CHANGELOG)</summary>
+          <div class="changelog-content">${renderChangelogHtml(d.changelog || '')}</div>
+        </details>
       </div>
 
       <div class="card">
@@ -1327,8 +1459,14 @@ function render() {
           <span class="title-icon">${icon('message')}</span>
           <h1 class="title">QQ Bridge</h1>
           ${statusBadge}
+          <span class="badge subtle mono">v${esc(d.version || '1.0.0')}</span>
           <span class="badge subtle mono">${esc(d.config.mode)}</span>
           ${d.obsidianPrism?.active ? '<span class="badge subtle">Prism</span>' : ''}
+          ${
+            state.updateCheck.result?.hasUpdate
+              ? `<button type="button" id="btn-header-update" class="badge warn badge-btn">有新版本 v${esc(state.updateCheck.result.latestVersion)}</button>`
+              : ''
+          }
         </div>
         <button type="button" id="btn-refresh" class="btn sm" ${state.busy ? 'disabled' : ''}>
           ${icon('refresh')}<span>刷新状态</span>
@@ -1476,6 +1614,16 @@ function bindEvents() {
     });
   }
   document.getElementById('btn-clear-logs')?.addEventListener('click', handleClearLogs);
+  document.getElementById('btn-check-update')?.addEventListener('click', handleCheckUpdate);
+  document.getElementById('btn-open-repo')?.addEventListener('click', () => {
+    if (state.dashboard?.repoUrl) {
+      app.openLink({ url: state.dashboard.repoUrl }).catch(() => {});
+    }
+  });
+  document.getElementById('btn-header-update')?.addEventListener('click', () => {
+    state.tab = 'diagnostics';
+    render();
+  });
 }
 
 // Register handlers BEFORE connecting so no notification is missed

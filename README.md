@@ -40,10 +40,11 @@
   - **允许其他会话推送到 QQ**（默认开启）：允许电脑上正在运行的任意 Antigravity 会话主动向 QQ 推送消息或文件。
   - **附件合并窗口（毫秒）** & **等不到文字就自动处理附件**：先发图再打字自动合并提交。
   - **单条回复字数上限**：超过上限自动转为 `.md` 文件发送，不截断（填 `0` 不限制）。
+  - **大文件分片上传**：发送本地文件 `<= 5 MB` 走快速直传，`> 5 MB` 自动切换 QQ 官方 OpenAPI v2 分片上传（`upload_prepare` → COS 分片 `PUT` → `upload_part_finish` → `files`，最高支持 QQ 官方单文件上限 **200 MB**；超大图/视频若被富媒体软限制拦截会自动降级为普通文件附件发送）。
   - **回复聚合静默窗口（毫秒）**：短时间连续回复自动合并成一条。
   - **渠道上下文说明**：可自定义每次随消息交给 Agent 的手机端交互提示词，支持一键恢复默认。
   - **会话文件夹路径**：支持 **Windows 原生弹窗选择**、**面板内目录浏览**、**常用目录快捷标签**（默认 `~/.gemini/antigravity/qq-workspace`），并会自动注册为 Antigravity 左侧项目栏可见项目。
-- **通道诊断**：结构化记录每一次收发、热更新与失败日志，支持按类型筛选与一键清空。
+- **通道诊断、版本检查与更新日志**：结构化记录每一次收发、热更新与失败日志，支持按类型筛选与一键清空；支持在「诊断 → 版本与更新」一键检查 GitHub 最新版本并查看 [CHANGELOG.md](./CHANGELOG.md)。
 
 > [!NOTE]
 > **已知平台接口限制（本插件不提供无效的伪选项）**
@@ -95,6 +96,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-plugin.ps1
 ```text
 qq-plugin/
 ├── plugin.json                     # Antigravity 插件清单
+├── CHANGELOG.md                    # 版本更新日志
 ├── mcp_config.json                 # MCP Server 配置 (qq-bridge-mcp)
 ├── config.example.json             # 配置文件模板（切勿提交含密钥的 config.json）
 ├── sidecars/qq-bridge/sidecar.json # Antigravity 托管的后台 Sidecar 定义
@@ -116,6 +118,7 @@ qq-plugin/
 │   ├── folder-picker.mjs           # 原生文件夹选择器与面板目录浏览
 │   ├── obsidian-prism-compat.mjs   # obsidian-prism 插件配置探测与主题令牌兼容
 │   ├── state-store.mjs             # 会话映射、列表快照与认主配对持久化
+│   ├── update-checker.mjs          # GitHub 版本检查与本地更新日志读取
 │   └── config.mjs                  # 配置加载、默认值与原子保存
 ├── ui/                             # MCP App 控制台前端源码
 ├── dist/console.html               # 打包后的单文件自包含控制台页面

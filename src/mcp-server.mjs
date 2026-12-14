@@ -20,6 +20,12 @@ import { QQApiClient, splitMessageChunks } from './qq-api.mjs';
 import { detectObsidianPrism } from './obsidian-prism-compat.mjs';
 import { QQBindManager } from './qq-qr-bind.mjs';
 import { StateStore } from './state-store.mjs';
+import {
+  checkForUpdates,
+  readLocalChangelog,
+  readLocalVersion,
+  REPO_URL,
+} from './update-checker.mjs';
 
 let bindManager = new QQBindManager();
 
@@ -27,9 +33,11 @@ export function setBindManagerForTest(customManager) {
   bindManager = customManager;
 }
 
+const LOCAL_VERSION_INFO = readLocalVersion(PLUGIN_ROOT);
+
 const SERVER_INFO = {
   name: 'qq-bridge-mcp',
-  version: '1.0.0',
+  version: LOCAL_VERSION_INFO.version,
 };
 
 const APP_URI = 'ui://qq-bridge/console.html';
@@ -317,6 +325,20 @@ const TOOLS = [
       },
     },
   },
+  {
+    name: 'qq_app_check_update',
+    description:
+      'App-only tool: check GitHub for a newer version of QQ Bridge and return release notes.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+    },
+    _meta: {
+      ui: {
+        visibility: ['app'],
+      },
+    },
+  },
 ];
 
 function resolveAppHtmlPath() {
@@ -399,6 +421,9 @@ async function buildDashboardData() {
     Boolean(config.qq.appId) && config.qq.appId !== 'YOUR_QQ_BOT_APP_ID';
 
   return {
+    version: LOCAL_VERSION_INFO.version,
+    repoUrl: REPO_URL,
+    changelog: readLocalChangelog(PLUGIN_ROOT),
     configPath,
     dataDir,
     validationErrors,
@@ -837,6 +862,19 @@ export async function handleToolCall(name, args = {}) {
     };
   }
 
+  if (name === 'qq_app_check_update') {
+    const result = await checkForUpdates({ pluginRoot: PLUGIN_ROOT });
+    const summary = result.ok
+      ? result.hasUpdate
+        ? `Update available: v${result.latestVersion} (current v${result.currentVersion})`
+        : `Up to date: v${result.currentVersion}`
+      : `Update check failed: ${result.error}`;
+    return {
+      content: [{ type: 'text', text: summary }],
+      structuredContent: result,
+    };
+  }
+
   if (name === 'qq_get_status') {
     const sidecar = await fetchSidecarStatus(config);
     if (!sidecar.running) {
@@ -893,11 +931,16 @@ export async function handleToolCall(name, args = {}) {
       if (!res.ok || !data.ok) {
         throw new Error(data.error || `HTTP ${res.status}`);
       }
+      const sizeText =
+        typeof data.fileSize === 'number'
+          ? `, ${(data.fileSize / (1024 * 1024)).toFixed(2)} MB`
+          : '';
+      const modeText = data.uploadMode ? `, mode=${data.uploadMode}` : '';
       return {
         content: [
           {
             type: 'text',
-            text: `File "${data.fileName}" sent to QQ user (type=${data.fileType}).`,
+            text: `File "${data.fileName}" sent to QQ user (type=${data.fileType}${sizeText}${modeText}).`,
           },
         ],
       };

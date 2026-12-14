@@ -1282,6 +1282,90 @@ input[type='number'].input {
 }
 
 /* ============================================================
+   Version & Changelog Viewer
+   ============================================================ */
+.changelog-details {
+  border-top: 1px solid var(--ui-border);
+  padding-top: 10px;
+}
+
+.changelog-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ui-text-secondary);
+  user-select: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.changelog-details summary:hover {
+  color: var(--ui-text);
+}
+
+.changelog-content {
+  margin-top: 10px;
+  padding: 12px 14px;
+  max-height: 280px;
+  overflow-y: auto;
+  border-radius: var(--r-lg);
+  background: var(--ui-well);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text-secondary);
+  font-size: 12px;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.changelog-content h2 {
+  margin: 8px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+
+.changelog-content h2:first-child {
+  margin-top: 0;
+}
+
+.changelog-content h3 {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-accent);
+}
+
+.changelog-content ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.changelog-content code {
+  font-family: var(--ui-font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ui-text) 7%, transparent);
+  color: var(--ui-text);
+}
+
+.badge-btn {
+  appearance: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.badge-btn:hover {
+  filter: brightness(1.08);
+}
+
+/* ============================================================
    Responsive (Antigravity narrow aux_pane)
    ============================================================ */
 @media (max-width: 540px) {

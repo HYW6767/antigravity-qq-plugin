@@ -17,6 +17,7 @@ $itemsToCopy = @(
   "mcp_config.json",
   "config.example.json",
   "README.md",
+  "CHANGELOG.md",
   "src",
   "dist",
   "rules",

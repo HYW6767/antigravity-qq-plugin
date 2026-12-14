@@ -58,6 +58,8 @@ test('MCP server exposes qq_open_console entrypoints and app-only config tools w
 
   const saveTool = tools.find((t) => t.name === 'qq_app_save_config');
   assert.deepEqual(saveTool._meta.ui.visibility, ['app']);
+  const checkUpdateTool = tools.find((t) => t.name === 'qq_app_check_update');
+  assert.deepEqual(checkUpdateTool._meta.ui.visibility, ['app']);
 
   // Use isolated temp config & data dir
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-mcp-app-test-'));
@@ -86,6 +88,8 @@ test('MCP server exposes qq_open_console entrypoints and app-only config tools w
     assert.equal(saveRes.result.structuredContent.config.hasSecret, true);
     assert.equal(typeof saveRes.result.structuredContent.obsidianPrism?.installed, 'boolean');
     assert.equal(typeof saveRes.result.structuredContent.obsidianPrism?.palette, 'string');
+    assert.equal(typeof saveRes.result.structuredContent.version, 'string');
+    assert.match(saveRes.result.structuredContent.changelog, /更新日志/);
     // Secret must never be returned in structuredContent or content
     assert.equal(
       JSON.stringify(saveRes.result).includes('SUPER_SECRET_KEY_XYZ'),

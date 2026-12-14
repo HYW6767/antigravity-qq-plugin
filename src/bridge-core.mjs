@@ -11,7 +11,7 @@ import {
   DEFAULT_SESSION_FOLDER_PATH,
   saveConfig,
 } from './config.mjs';
-import { splitMessageChunks } from './qq-api.mjs';
+import { DIRECT_UPLOAD_MAX_BYTES, MAX_QQ_UPLOAD_BYTES, splitMessageChunks } from './qq-api.mjs';
 
 export const HELP_TEXT = [
   '可用指令：',
@@ -20,7 +20,7 @@ export const HELP_TEXT = [
   '/list all        列出全部会话夹，回复编号或名字进入',
   '/switch <编号>   切换（引用列表消息再回编号，编号不会过期）',
   '/switch <id>     按列表行尾那个 6 位 id 切换，例如 /switch e716f0',
-  '/model <名字>    查看或切换模型（名字、编号或完整模型 id）',
+  '/model <名字>    查看或切换模型（编号、模糊关键词或完整模型 id）',
   '/current         显示当前对话',
   '/help            显示本帮助',
 ].join('\n');
@@ -72,6 +72,171 @@ function formatAttachmentsBlock(attachments) {
     lines.push(`${idx + 1}. ${name} (${type})${url ? ` — ${url}` : ''}`);
   });
   return lines.join('\n');
+}
+
+function normalizeModelText(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[\s_\-./()（）[\]【】·:]+/g, ' ')
+    .trim();
+}
+
+function compactModelText(value) {
+  return normalizeModelText(value).replace(/\s+/g, '');
+}
+
+function levenshteinDistance(a, b) {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = new Array(b.length + 1);
+  const curr = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j += 1) prev[j] = j;
+  for (let i = 1; i <= a.length; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j += 1) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function isSubsequence(needle, haystack) {
+  if (!needle || needle.length > haystack.length) return false;
+  let i = 0;
+  for (let j = 0; j < haystack.length && i < needle.length; j += 1) {
+    if (haystack[j] === needle[i]) i += 1;
+  }
+  return i === needle.length;
+}
+
+function isExplicitCustomModelId(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed || /\s/.test(trimmed)) return false;
+  if (!/^[a-z0-9][a-z0-9._:/-]{3,}$/i.test(trimmed)) return false;
+  return /[-/.]/.test(trimmed);
+}
+
+function scoreModelCandidate(queryNorm, queryCompact, queryTokens, model) {
+  const idNorm = normalizeModelText(model.id);
+  const idCompact = compactModelText(model.id);
+  const nameNorm = normalizeModelText(model.name);
+  const nameCompact = compactModelText(model.name);
+  const aliases = Array.isArray(model.aliases) ? model.aliases : [];
+  const aliasNorms = aliases.map((a) => normalizeModelText(a)).filter(Boolean);
+  const aliasCompacts = aliases.map((a) => compactModelText(a)).filter(Boolean);
+
+  const allNorms = [idNorm, nameNorm, ...aliasNorms].filter(Boolean);
+  const allCompacts = [idCompact, nameCompact, ...aliasCompacts].filter(Boolean);
+  const combinedNorm = allNorms.join(' ');
+
+  // Tier 1: Exact match (case-insensitive & separator-normalized)
+  if (
+    idNorm === queryNorm ||
+    idCompact === queryCompact ||
+    nameNorm === queryNorm ||
+    aliasNorms.includes(queryNorm) ||
+    aliasCompacts.includes(queryCompact)
+  ) {
+    return { score: 1000, fuzzy: false };
+  }
+
+  let best = 0;
+
+  // Tier 2: Prefix match (prefer tighter length match so "fl" prefers "flash" over "flash_lite")
+  for (const cand of [idCompact, ...aliasCompacts, nameCompact]) {
+    if (cand && queryCompact && cand.startsWith(queryCompact)) {
+      const tightness = Math.round((queryCompact.length / cand.length) * 150);
+      best = Math.max(best, 800 + tightness);
+    }
+  }
+
+  // Tier 3: Multi-token AND match (e.g. "flash lite", "深度 推理")
+  if (queryTokens.length > 1 && queryTokens.every((t) => combinedNorm.includes(t))) {
+    best = Math.max(best, 720);
+  }
+
+  // Tier 4: Substring match on id, aliases, or name
+  for (const cand of [idNorm, ...aliasNorms, nameNorm]) {
+    if (cand && queryNorm && cand.includes(queryNorm)) {
+      const tightness = Math.round((queryNorm.length / cand.length) * 60);
+      best = Math.max(best, 560 + tightness);
+    }
+  }
+
+  // Tier 5: Subsequence match on compact ASCII/alphanumeric terms (e.g. "flite" -> "flashlite")
+  if (queryCompact.length >= 2) {
+    for (const cand of [idCompact, ...aliasCompacts, nameCompact]) {
+      if (cand && isSubsequence(queryCompact, cand)) {
+        const ratio = queryCompact.length / cand.length;
+        if (ratio >= 0.4) {
+          best = Math.max(best, 420 + Math.round(ratio * 60));
+        }
+      }
+    }
+  }
+
+  // Tier 6: Typo tolerance via Levenshtein edit distance (ASCII/alphanumeric >= 3 chars)
+  if (/^[a-z0-9]{3,}$/.test(queryCompact)) {
+    const maxDist = queryCompact.length >= 6 ? 2 : 1;
+    for (const cand of [idCompact, ...aliasCompacts]) {
+      if (!/^[a-z0-9]+$/.test(cand)) continue;
+      const dist = levenshteinDistance(queryCompact, cand);
+      if (dist <= maxDist) {
+        best = Math.max(best, 340 - dist * 40);
+      }
+    }
+  }
+
+  return { score: best, fuzzy: best > 0 };
+}
+
+export function resolveModelQuery(query, models = DEFAULT_MODELS) {
+  const raw = String(query || '').trim();
+  const queryNorm = normalizeModelText(raw);
+  const queryCompact = compactModelText(raw);
+  const queryTokens = queryNorm ? queryNorm.split(' ').filter(Boolean) : [];
+
+  if (!queryNorm) {
+    return { status: 'empty' };
+  }
+
+  const scored = models
+    .map((model) => ({
+      model,
+      ...scoreModelCandidate(queryNorm, queryCompact, queryTokens, model),
+    }))
+    .sort((a, b) => b.score - a.score);
+
+  // 1. Exact preset match always wins (e.g. "flash-lite" -> flash_lite)
+  if (scored.length > 0 && scored[0].score >= 1000) {
+    return { status: 'matched', model: scored[0].model, fuzzy: false };
+  }
+
+  // 2. Preserve explicit custom full model IDs (e.g. "gemini-3.8-flash-high")
+  if (isExplicitCustomModelId(raw)) {
+    return { status: 'custom', modelId: raw };
+  }
+
+  // 3. Fuzzy preset match
+  const candidates = scored.filter((item) => item.score > 0);
+  if (candidates.length === 0) {
+    return { status: 'not_found' };
+  }
+
+  if (
+    candidates.length > 1 &&
+    candidates[0].score - candidates[1].score < 12
+  ) {
+    return {
+      status: 'ambiguous',
+      candidates: candidates.slice(0, 5).map((c) => c.model),
+    };
+  }
+
+  return { status: 'matched', model: candidates[0].model, fuzzy: true };
 }
 
 export class QQBridgeCore {
@@ -501,19 +666,38 @@ export class QQBridgeCore {
       await this._flushReplyBuffer(targetOpenId);
     }
 
-    let fileData;
     let fileName;
     let resolvedType = fileType;
+    let absPath;
+    let fileSize = null;
 
     if (filePath) {
-      const absPath = path.resolve(filePath);
+      absPath = path.resolve(filePath);
       if (!fs.existsSync(absPath)) {
         const err = `文件不存在：${absPath}`;
         this._recordLog('error', 'out', 'send_file_failed', targetOpenId, err);
         throw new Error(err);
       }
+      const stat = fs.statSync(absPath);
+      if (!stat.isFile()) {
+        const err = `目标不是文件：${absPath}`;
+        this._recordLog('error', 'out', 'send_file_failed', targetOpenId, err);
+        throw new Error(err);
+      }
       fileName = path.basename(absPath);
-      fileData = fs.readFileSync(absPath).toString('base64');
+      fileSize = stat.size;
+      if (fileSize <= 0) {
+        const err = `不能发送空文件（0 字节）：${fileName}`;
+        this._recordLog('error', 'out', 'send_file_failed', targetOpenId, err);
+        throw new Error(err);
+      }
+      if (fileSize > MAX_QQ_UPLOAD_BYTES) {
+        const mb = (fileSize / (1024 * 1024)).toFixed(2);
+        const maxMb = (MAX_QQ_UPLOAD_BYTES / (1024 * 1024)).toFixed(0);
+        const err = `文件 ${fileName}（${mb} MB）超过 QQ 官方机器人单文件上限（${maxMb} MB）`;
+        this._recordLog('error', 'out', 'send_file_failed', targetOpenId, err);
+        throw new Error(err);
+      }
       if (!resolvedType) resolvedType = inferQQFileType(fileName);
     } else if (url) {
       fileName = path.basename(url.split('?')[0]) || 'media';
@@ -528,21 +712,32 @@ export class QQBridgeCore {
         openid: targetOpenId,
         fileType: resolvedType,
         url,
-        fileData,
+        filePath: absPath,
         fileName,
         caption,
         msgId: effectiveMsgId,
         msgSeq,
       });
+      const finalType = res?.effectiveFileType || resolvedType;
+      const uploadMode =
+        res?.uploadMode ||
+        (url ? 'url' : fileSize !== null && fileSize > DIRECT_UPLOAD_MAX_BYTES ? 'chunked' : 'direct');
       if (effectiveMsgId) this.store.markMsgReplied(effectiveMsgId);
       this._recordLog(
         'info',
         'out',
         'send_file',
         targetOpenId,
-        `发送附件 ${fileName} (type=${resolvedType})`
+        `发送附件 ${fileName} (type=${finalType}, mode=${uploadMode}${fileSize !== null ? `, ${(fileSize / (1024 * 1024)).toFixed(2)} MB` : ''})`
       );
-      return { ok: true, sentMsgId: res?.id || null, fileName, fileType: resolvedType };
+      return {
+        ok: true,
+        sentMsgId: res?.id || null,
+        fileName,
+        fileType: finalType,
+        fileSize,
+        uploadMode,
+      };
     } catch (err) {
       this._recordLog(
         'error',
@@ -1221,13 +1416,15 @@ export class QQBridgeCore {
         lines.push(`${idx + 1}. ${m.name} (${m.id})${mark}`);
       });
       lines.push('');
-      lines.push('切换模型：/model <编号|名字|完整模型id>');
+      lines.push('切换模型：/model <编号|关键词|完整模型id>（支持模糊匹配，如 fl / pro / lite / 极速）');
       await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
       return { handled: true, command: '/model' };
     }
 
     let targetModelId = arg;
     let displayLabel = arg;
+    let fuzzyMatched = false;
+
     if (/^\d+$/.test(arg)) {
       const picked = models[Number(arg) - 1];
       if (!picked) {
@@ -1242,16 +1439,30 @@ export class QQBridgeCore {
       targetModelId = picked.id;
       displayLabel = `${picked.name} (${picked.id})`;
     } else {
-      const lower = arg.toLowerCase();
-      const picked = models.find(
-        (m) =>
-          m.id.toLowerCase() === lower ||
-          m.name.toLowerCase().includes(lower) ||
-          (Array.isArray(m.aliases) && m.aliases.some((a) => a.toLowerCase() === lower))
-      );
-      if (picked) {
-        targetModelId = picked.id;
-        displayLabel = `${picked.name} (${picked.id})`;
+      const resolved = resolveModelQuery(arg, models);
+      if (resolved.status === 'matched') {
+        targetModelId = resolved.model.id;
+        displayLabel = `${resolved.model.name} (${resolved.model.id})`;
+        fuzzyMatched = Boolean(resolved.fuzzy);
+      } else if (resolved.status === 'custom') {
+        targetModelId = resolved.modelId;
+        displayLabel = resolved.modelId;
+      } else if (resolved.status === 'ambiguous') {
+        const lines = [`"${arg}" 匹配到多个模型，请发送编号或更精确的关键词：`];
+        resolved.candidates.forEach((m) => {
+          const idx = models.findIndex((item) => item.id === m.id) + 1;
+          lines.push(`${idx}. ${m.name} (${m.id})`);
+        });
+        await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
+        return { handled: true, command: '/model', ok: false, ambiguous: true };
+      } else {
+        const lines = [`未找到与 "${arg}" 匹配的模型，可选档位：`];
+        models.forEach((m, idx) => {
+          lines.push(`${idx + 1}. ${m.name} (${m.id})`);
+        });
+        lines.push('也可直接输入完整模型 ID（如 gemini-3.8-flash-high）。');
+        await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
+        return { handled: true, command: '/model', ok: false };
       }
     }
 
@@ -1260,9 +1471,11 @@ export class QQBridgeCore {
       openid,
       msgId,
       forceText: true,
-      content: `已切换模型为：${displayLabel}`,
+      content: fuzzyMatched
+        ? `已模糊匹配并切换模型为：${displayLabel}`
+        : `已切换模型为：${displayLabel}`,
     });
-    return { handled: true, command: '/model', model: targetModelId };
+    return { handled: true, command: '/model', model: targetModelId, fuzzy: fuzzyMatched };
   }
 
   async _dispatchToAntigravity({ openid, msgId, promptBody, attachments = [] }) {

@@ -330,6 +330,42 @@ test('supports /model (list, by index, by name, and custom model ID)', async () 
   assert.equal(store.getSession('OPENID_OWNER').model, 'gemini-3.8-flash-high');
 });
 
+test('supports /model fuzzy matching (prefix, separators, subsequence, typos, Chinese) and rejects unknown text', async () => {
+  const { bridge, store, sentMessages } = makeDeps();
+
+  const cases = [
+    ['fm1', '/model fl', 'flash'],
+    ['fm2', '/model pr', 'pro'],
+    ['fm3', '/model flash-lite', 'flash_lite'],
+    ['fm4', '/model flash lite', 'flash_lite'],
+    ['fm5', '/model flite', 'flash_lite'],
+    ['fm6', '/model 极速', 'flash_lite'],
+    ['fm7', '/model 推理', 'pro'],
+    ['fm8', '/model fash', 'flash'],
+    ['fm9', '/model proo', 'pro'],
+  ];
+
+  for (const [id, content, expected] of cases) {
+    await bridge.handleDispatchEvent({
+      op: 0,
+      t: 'C2C_MESSAGE_CREATE',
+      id: `evt-${id}`,
+      d: { id, content, author: { user_openid: 'OPENID_OWNER' } },
+    });
+    assert.equal(store.getSession('OPENID_OWNER').model, expected, `Expected ${content} -> ${expected}`);
+  }
+
+  // Bogus unmatched input should not overwrite the current valid model
+  await bridge.handleDispatchEvent({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    id: 'evt-fm-bad',
+    d: { id: 'fm-bad', content: '/model 随便乱打', author: { user_openid: 'OPENID_OWNER' } },
+  });
+  assert.equal(store.getSession('OPENID_OWNER').model, 'pro');
+  assert.match(sentMessages.at(-1).content, /未找到与/);
+});
+
 test('skips auto-fallback reply if MCP already replied to the msg_id', async () => {
   const { bridge, store, sentMessages, antigravity } = makeDeps();
   antigravity.waitUntilIdle = async () => {

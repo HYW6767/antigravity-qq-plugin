@@ -18,9 +18,13 @@ export const DEFAULT_SESSION_FOLDER_PATH = path.join(
 );
 
 export const DEFAULT_MODELS = [
-  { id: 'flash', name: 'Flash（均衡快速）', aliases: ['flash', '快速', '均衡'] },
-  { id: 'pro', name: 'Pro（深度推理）', aliases: ['pro', '专业', '深度'] },
-  { id: 'flash_lite', name: 'Flash Lite（极速轻量）', aliases: ['flash_lite', 'lite', '轻量'] },
+  { id: 'flash', name: 'Flash（均衡快速）', aliases: ['flash', '快速', '均衡', '标准', '默认'] },
+  { id: 'pro', name: 'Pro（深度推理）', aliases: ['pro', '专业', '深度', '推理', '强'] },
+  {
+    id: 'flash_lite',
+    name: 'Flash Lite（极速轻量）',
+    aliases: ['flash_lite', 'flash-lite', 'flash lite', 'lite', '轻量', '极速', '快'],
+  },
 ];
 
 export const DEFAULT_CONFIG = {
