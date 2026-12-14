@@ -337,6 +337,15 @@ function scoreModelCandidate(queryNorm, queryCompact, queryTokens, model) {
   return { score: best, fuzzy: best > 0 };
 }
 
+const DEFAULT_GEMINI4_TIER = 'medium';
+
+function applyDefaultGemini4Tier(modelId) {
+  if (/^gemini-4-(hydrogen|carbon|neon|argon)$/.test(modelId)) {
+    return `${modelId}-${DEFAULT_GEMINI4_TIER}`;
+  }
+  return modelId;
+}
+
 export function resolveModelQuery(query, models = DEFAULT_MODELS) {
   const raw = String(query || '').trim();
   const queryNorm = normalizeModelText(raw);
@@ -360,7 +369,7 @@ export function resolveModelQuery(query, models = DEFAULT_MODELS) {
   }
 
   // 2. Explicit custom model ID OR structured natural-language model expression
-  //    e.g. "Gemini4 氢 high" -> "gemini-4-hydrogen-high", "氢" -> "gemini-4-hydrogen", "氖 中" -> "gemini-4-neon-medium"
+  //    e.g. "Gemini4 氢 high" -> "gemini-4-hydrogen-high", "碳" -> "gemini-4-carbon-medium"
   const structuredTokens = tokenizeStructuredQuery(raw);
   const isStructuredFamilyExpr =
     structuredTokens.length >= 2 && KNOWN_FAMILIES.has(structuredTokens[0]);
@@ -370,11 +379,12 @@ export function resolveModelQuery(query, models = DEFAULT_MODELS) {
     structuredTokens.slice(1).every((t) => TIER_VALUES.has(t));
 
   if (isExplicitCustomModelId(raw) || isStructuredFamilyExpr || isStandaloneElementExpr) {
-    const canonicalId = isExplicitCustomModelId(raw)
+    const rawCanonicalId = isExplicitCustomModelId(raw)
       ? normalizeExplicitModelId(raw)
       : isStandaloneElementExpr
         ? `gemini-4-${structuredTokens.join('-')}`
         : structuredTokens.join('-');
+    const canonicalId = applyDefaultGemini4Tier(rawCanonicalId);
     const canonicalLower = canonicalId.toLowerCase();
     const matchedPreset = models.find((m) => m.id.toLowerCase() === canonicalLower);
     if (matchedPreset) {
