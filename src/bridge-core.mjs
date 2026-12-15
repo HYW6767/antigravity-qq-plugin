@@ -110,6 +110,8 @@ export class QQBridgeCore {
 
     this.pendingAttachments = new Map(); // openid -> { attachments: [], lastMsgId, timer }
     this.replyBuffers = new Map(); // openid -> { parts: [], msgId, timer, waiters: [] }
+    this.activeWatchers = new Map(); // conversationId -> AbortController
+    this._agentReplySeqByMsg = new Map(); // msgId -> count of agent/manual replies
 
     this._loadPersistedLogs();
     this._recordLog('info', 'sys', 'startup', null, `QQ Bridge 已启动 (mode=${config.qq.mode})`);
@@ -326,12 +328,56 @@ export class QQBridgeCore {
     return { ok: true, openid: targetOpenId };
   }
 
+  _recordAgentReply(msgId) {
+    if (!msgId) return;
+    const prev = this._agentReplySeqByMsg.get(msgId) || 0;
+    this._agentReplySeqByMsg.set(msgId, prev + 1);
+    if (this._agentReplySeqByMsg.size > 500) {
+      const oldestKey = this._agentReplySeqByMsg.keys().next().value;
+      if (oldestKey) this._agentReplySeqByMsg.delete(oldestKey);
+    }
+  }
+
+  _getAgentReplySeq(msgId) {
+    if (!msgId) return 0;
+    return this._agentReplySeqByMsg.get(msgId) || 0;
+  }
+
+  _abortConversationWatcher(conversationId) {
+    if (!conversationId) return;
+    const prev = this.activeWatchers.get(conversationId);
+    if (prev) {
+      prev.abort();
+      this.activeWatchers.delete(conversationId);
+    }
+  }
+
+  _readProgress(conversationId, baselineStep) {
+    if (typeof this.antigravity.readTranscriptProgress === 'function') {
+      return this.antigravity.readTranscriptProgress(conversationId, baselineStep);
+    }
+    const text = this.antigravity.readLatestAssistantReply(conversationId, baselineStep);
+    return {
+      lastUserStep: baselineStep,
+      latestReply: text ? { stepIndex: baselineStep + 1, content: text } : null,
+      pendingTaskIds: [],
+      lastTaskFinishedStep: -1,
+    };
+  }
+
   /**
-   * Send a reply immediately to a QQ C2C user.
+   * Send a reply immediately to a QQ C2C user (public entry: counts as an agent/manual reply).
    * Respects `behavior.maxReplyChars`: when exceeded (and not forceText),
    * sends the full reply as a `.md` file without truncation.
    */
   async sendReply({ openid, content, msgId, forceText = false }) {
+    const text = String(content ?? '').trim();
+    if (!text) return { sent: 0, sentMsgId: null, sentAsFile: false };
+    if (msgId) this._recordAgentReply(msgId);
+    return this._deliverReply({ openid, content: text, msgId, forceText });
+  }
+
+  async _deliverReply({ openid, content, msgId, forceText = false }) {
     const text = String(content ?? '').trim();
     if (!text) return { sent: 0, sentMsgId: null, sentAsFile: false };
 
@@ -431,11 +477,12 @@ export class QQBridgeCore {
     const effectiveMsgId = msgId || this.store.getSession(targetOpenId)?.lastMsgId;
     if (effectiveMsgId) {
       this.store.markMsgReplied(effectiveMsgId);
+      this._recordAgentReply(effectiveMsgId);
     }
 
     const { replyAggregateSilenceMs } = this.getBehavior();
     if (replyAggregateSilenceMs <= 0) {
-      return this.sendReply({
+      return this._deliverReply({
         openid: targetOpenId,
         content: text,
         msgId: effectiveMsgId,
@@ -478,7 +525,7 @@ export class QQBridgeCore {
     }
 
     try {
-      const res = await this.sendReply({
+      const res = await this._deliverReply({
         openid,
         content: combined,
         msgId: buf.msgId,
@@ -560,7 +607,10 @@ export class QQBridgeCore {
       const uploadMode =
         res?.uploadMode ||
         (url ? 'url' : fileSize !== null && fileSize > DIRECT_UPLOAD_MAX_BYTES ? 'chunked' : 'direct');
-      if (effectiveMsgId) this.store.markMsgReplied(effectiveMsgId);
+      if (effectiveMsgId) {
+        this.store.markMsgReplied(effectiveMsgId);
+        this._recordAgentReply(effectiveMsgId);
+      }
       this._recordLog(
         'info',
         'out',
@@ -890,6 +940,9 @@ export class QQBridgeCore {
     const projectLabel = targetProject.name;
     const session = this.store.getSession(openid);
     const model = session?.model || this.config.antigravity.defaultModel || 'flash';
+    if (session?.conversationId) {
+      this._abortConversationWatcher(session.conversationId);
+    }
 
     if (title) {
       if (this.antigravity.hasLocalServer) {
@@ -1173,6 +1226,8 @@ export class QQBridgeCore {
         return this._openFolder({ openid, msgId, folder: picked });
       }
 
+      const prevConvId = this.store.getSession(openid)?.conversationId;
+      if (prevConvId) this._abortConversationWatcher(prevConvId);
       this.store.setSession(openid, {
         conversationId: picked.id,
         title: picked.title,
@@ -1226,6 +1281,8 @@ export class QQBridgeCore {
       return { handled: true, command: '/switch', found: false };
     }
 
+    const prevConvId = this.store.getSession(openid)?.conversationId;
+    if (prevConvId) this._abortConversationWatcher(prevConvId);
     this.store.setSession(openid, {
       conversationId: matched.id,
       title: matched.title,
@@ -1345,6 +1402,7 @@ export class QQBridgeCore {
     let baselineStep = -1;
     try {
       if (conversationId) {
+        this._abortConversationWatcher(conversationId);
         baselineStep = this.antigravity.getLatestStepIndex(conversationId);
         await this.antigravity.sendUserMessage({
           conversationId,
@@ -1396,26 +1454,117 @@ export class QQBridgeCore {
     }
 
     if (this.config.antigravity.autoFallbackReply) {
-      const waitRes = await this.antigravity.waitUntilIdle(conversationId, {
-        pollIntervalMs: this.config.antigravity.pollIntervalMs,
-        maxWaitMs: this.config.antigravity.maxWaitMs,
-      });
+      const watcher = new AbortController();
+      this._abortConversationWatcher(conversationId);
+      this.activeWatchers.set(conversationId, watcher);
 
-      if (!this.store.hasRepliedToMsg(msgId)) {
-        const replyText = this.antigravity.readLatestAssistantReply(
-          conversationId,
-          baselineStep
-        );
-        if (replyText) {
-          await this.sendReply({ openid, msgId, content: replyText });
-        } else if (waitRes.timedOut) {
-          await this.sendReply({
-            openid,
-            msgId,
-            forceText: true,
-            content:
-              'Antigravity 仍在处理该任务（耗时较长）。你可以在电脑上的 Antigravity 查看实时进度，或发送 /current 查询。',
+      const pollIntervalMs = this.config.antigravity.pollIntervalMs;
+      const maxWaitMs = this.config.antigravity.maxWaitMs;
+      const deadline = Date.now() + maxWaitMs;
+      let lastForwardedStep = baselineStep;
+      let agentSeqSnapshot = this._getAgentReplySeq(msgId);
+      let didSendAnyReply = false;
+      let sawPendingTask = false;
+      let loggedPendingWatch = false;
+      let postTaskIdleChecks = 0;
+      let timedOut = false;
+
+      try {
+        while (!watcher.signal.aborted) {
+          const remainingMs = deadline - Date.now();
+          if (remainingMs <= 0) {
+            timedOut = true;
+            break;
+          }
+
+          const waitRes = await this.antigravity.waitUntilIdle(conversationId, {
+            pollIntervalMs,
+            maxWaitMs: remainingMs,
+            signal: watcher.signal,
           });
+          if (watcher.signal.aborted || waitRes.aborted) {
+            break;
+          }
+
+          const progress = this._readProgress(conversationId, baselineStep);
+          const currentAgentSeq = this._getAgentReplySeq(msgId);
+          const agentManuallyRepliedThisTurn = currentAgentSeq > agentSeqSnapshot;
+          agentSeqSnapshot = currentAgentSeq;
+
+          if (progress.latestReply && progress.latestReply.stepIndex > lastForwardedStep) {
+            if (!agentManuallyRepliedThisTurn) {
+              await this._deliverReply({
+                openid,
+                msgId,
+                content: progress.latestReply.content,
+              });
+              didSendAnyReply = true;
+            }
+            lastForwardedStep = progress.latestReply.stepIndex;
+          }
+
+          const pendingIds = Array.isArray(progress.pendingTaskIds)
+            ? progress.pendingTaskIds
+            : [];
+          if (pendingIds.length > 0) {
+            sawPendingTask = true;
+            postTaskIdleChecks = 0;
+            if (waitRes.timedOut) {
+              timedOut = true;
+              break;
+            }
+            if (!loggedPendingWatch) {
+              loggedPendingWatch = true;
+              this._recordLog(
+                'info',
+                'sys',
+                'background_task_watch',
+                openid,
+                `检测到后台任务未完成（${pendingIds.join(', ')}），继续等待完成通知并转发后续结果`
+              );
+            }
+            continue;
+          }
+
+          // Background task just emitted completion SYSTEM_MESSAGE before follow-up PLANNER_RESPONSE wrote out
+          const awaitingFollowup =
+            (progress.lastTaskFinishedStep ?? -1) > lastForwardedStep &&
+            !agentManuallyRepliedThisTurn &&
+            !waitRes.timedOut;
+          if (awaitingFollowup && postTaskIdleChecks < 3) {
+            postTaskIdleChecks += 1;
+            continue;
+          }
+
+          if (waitRes.timedOut) {
+            timedOut = true;
+          }
+          break;
+        }
+
+        const finalManualReply = this._getAgentReplySeq(msgId) > agentSeqSnapshot;
+        if (timedOut && !watcher.signal.aborted && !finalManualReply) {
+          if (!didSendAnyReply) {
+            await this._deliverReply({
+              openid,
+              msgId,
+              forceText: true,
+              content:
+                'Antigravity 仍在处理该任务（耗时较长）。你可以在电脑上的 Antigravity 查看实时进度，或发送 /current 查询。',
+            });
+          } else if (sawPendingTask) {
+            await this._deliverReply({
+              openid,
+              msgId,
+              forceText: true,
+              content:
+                '后台任务等待超时，后续结果暂未自动回传。可在电脑上的 Antigravity 查看，或发送 /current 查询。',
+            });
+          }
+        }
+      } finally {
+        if (this.activeWatchers.get(conversationId) === watcher) {
+          this.activeWatchers.delete(conversationId);
         }
       }
     }

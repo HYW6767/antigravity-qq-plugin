@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v1.1.5 (2026-12-15)
+
+### 修复与可靠性优化
+- **修复后台长任务漏发后续结果的问题**：当终端命令执行超过 10 秒自动转为后台任务时，Antigravity 会先输出等待提示并进入空闲态，待任务完成后再唤醒输出最终结果。新增 `AntigravityClient.readTranscriptProgress` 追踪当前回合内尚未完成（且非 `IsDaemon` 常驻）的后台任务 ID 与完成事件，在转发等待提示后继续于 `maxWaitMs` 上限内监听并自动补发后续最终回复。
+- **去重与抢占中断**：若 Agent 在后续回合主动通过 `qq_reply_message` / `qq_send_file` 推送了结果，自动跳过镜像重复回复；当用户发送新消息或使用 `/new`、`/switch` 切换对话时，通过 `AbortController` 立即中止旧后台监听。
+
 ## v1.1.4 (2026-12-14)
 
 ### 界面精简

@@ -209,11 +209,42 @@ export class AntigravityClient {
   }
 
   /**
-   * Read the latest assistant chat message (PLANNER_RESPONSE) after the last USER_INPUT
-   * step in transcript.jsonl (falling back to transcript_full.jsonl if content was truncated).
-   * Never returns GENERIC tool-result records so QQ always mirrors Antigravity's exact chat text.
+   * Resolve full content for a truncated compact transcript record.
    */
-  readLatestAssistantReply(conversationId, minStepIndex = -1) {
+  _resolveFullTranscriptContent(fullTranscriptPath, rec) {
+    const truncated =
+      Array.isArray(rec.truncated_fields) && rec.truncated_fields.includes('content');
+    if (truncated && fs.existsSync(fullTranscriptPath)) {
+      try {
+        const fullLines = fs
+          .readFileSync(fullTranscriptPath, 'utf8')
+          .split(/\r?\n/)
+          .filter(Boolean);
+        for (let j = fullLines.length - 1; j >= 0; j -= 1) {
+          const fullRec = JSON.parse(fullLines[j]);
+          if (
+            fullRec.step_index === rec.step_index &&
+            typeof fullRec.content === 'string' &&
+            fullRec.content.trim().length > 0
+          ) {
+            return fullRec.content.trim();
+          }
+        }
+      } catch {
+        // Fallback to compact transcript content below
+      }
+    }
+    return rec.content.trim();
+  }
+
+  /**
+   * Read both the latest assistant reply (PLANNER_RESPONSE) and any unfinished
+   * non-daemon background task IDs since the last USER_INPUT step.
+   * Note: Antigravity keeps background GENERIC records marked status="RUNNING"
+   * even after completion; completion is signalled by a SYSTEM_MESSAGE
+   * containing `Task id "<id>" finished`.
+   */
+  readTranscriptProgress(conversationId, minStepIndex = -1) {
     const logsDir = path.join(
       this.appDataDir,
       'brain',
@@ -225,7 +256,12 @@ export class AntigravityClient {
     const fullTranscriptPath = path.join(logsDir, 'transcript_full.jsonl');
 
     if (!fs.existsSync(transcriptPath)) {
-      return null;
+      return {
+        lastUserStep: minStepIndex,
+        latestReply: null,
+        pendingTaskIds: [],
+        lastTaskFinishedStep: -1,
+      };
     }
 
     const lines = fs
@@ -247,44 +283,80 @@ export class AntigravityClient {
       }
     }
 
-    // Find the latest non-empty MODEL PLANNER_RESPONSE after lastUserStep
-    for (let i = records.length - 1; i >= 0; i -= 1) {
-      const rec = records[i];
+    let latestReplyRec = null;
+    const pendingTaskIds = new Set();
+    let inDaemonOnlyBatch = false;
+    let lastTaskFinishedStep = -1;
+
+    for (const rec of records) {
       const stepIndex = typeof rec.step_index === 'number' ? rec.step_index : -1;
-      if (stepIndex <= lastUserStep) break;
-      if (
-        rec.source === 'MODEL' &&
-        rec.type === 'PLANNER_RESPONSE' &&
-        typeof rec.content === 'string' &&
-        rec.content.trim().length > 0
-      ) {
-        const truncated =
-          Array.isArray(rec.truncated_fields) && rec.truncated_fields.includes('content');
-        if (truncated && fs.existsSync(fullTranscriptPath)) {
-          try {
-            const fullLines = fs
-              .readFileSync(fullTranscriptPath, 'utf8')
-              .split(/\r?\n/)
-              .filter(Boolean);
-            for (let j = fullLines.length - 1; j >= 0; j -= 1) {
-              const fullRec = JSON.parse(fullLines[j]);
-              if (
-                fullRec.step_index === rec.step_index &&
-                typeof fullRec.content === 'string' &&
-                fullRec.content.trim().length > 0
-              ) {
-                return fullRec.content.trim();
-              }
-            }
-          } catch {
-            // Fallback to compact transcript content below
+      if (stepIndex <= lastUserStep) continue;
+
+      if (rec.source === 'MODEL' && rec.type === 'PLANNER_RESPONSE') {
+        if (Array.isArray(rec.tool_calls)) {
+          const runCmdCalls = rec.tool_calls.filter((tc) => tc?.name === 'run_command');
+          inDaemonOnlyBatch =
+            runCmdCalls.length > 0 &&
+            runCmdCalls.every(
+              (tc) => tc?.args?.IsDaemon === true || tc?.args?.IsDaemon === 'true'
+            );
+        } else {
+          inDaemonOnlyBatch = false;
+        }
+
+        if (typeof rec.content === 'string' && rec.content.trim().length > 0) {
+          latestReplyRec = rec;
+        }
+        continue;
+      }
+
+      if (rec.type === 'GENERIC' && typeof rec.content === 'string') {
+        if (!inDaemonOnlyBatch) {
+          const taskRe = /Tool is running as a background task with task id:\s*([^\s"'`\r\n]+)/gi;
+          for (const m of rec.content.matchAll(taskRe)) {
+            const cleaned = m[1]?.replace(/[.,;:!?]+$/, '');
+            if (cleaned) pendingTaskIds.add(cleaned);
           }
         }
-        return rec.content.trim();
+        continue;
+      }
+
+      if (rec.type === 'SYSTEM_MESSAGE' && typeof rec.content === 'string') {
+        const doneRe = /Task id\s+"([^"]+)"\s+finished/gi;
+        for (const m of rec.content.matchAll(doneRe)) {
+          if (m[1]) {
+            pendingTaskIds.delete(m[1]);
+            lastTaskFinishedStep = Math.max(lastTaskFinishedStep, stepIndex);
+          }
+        }
+        if (/All your subagents and background tasks have been stopped/i.test(rec.content)) {
+          pendingTaskIds.clear();
+        }
       }
     }
 
-    return null;
+    const latestReply = latestReplyRec
+      ? {
+          stepIndex: typeof latestReplyRec.step_index === 'number' ? latestReplyRec.step_index : 0,
+          content: this._resolveFullTranscriptContent(fullTranscriptPath, latestReplyRec),
+        }
+      : null;
+
+    return {
+      lastUserStep,
+      latestReply,
+      pendingTaskIds: [...pendingTaskIds],
+      lastTaskFinishedStep,
+    };
+  }
+
+  /**
+   * Read the latest assistant chat message (PLANNER_RESPONSE) after the last USER_INPUT
+   * step in transcript.jsonl (falling back to transcript_full.jsonl if content was truncated).
+   * Never returns GENERIC tool-result records so QQ always mirrors Antigravity's exact chat text.
+   */
+  readLatestAssistantReply(conversationId, minStepIndex = -1) {
+    return this.readTranscriptProgress(conversationId, minStepIndex).latestReply?.content || null;
   }
 
   getLatestStepIndex(conversationId) {

@@ -485,3 +485,294 @@ test('AntigravityClient.readLatestAssistantReply mirrors exact PLANNER_RESPONSE 
   const reply = client.readLatestAssistantReply(convId, -1);
   assert.equal(reply, '这是完整的最终回复正文，与 Antigravity 聊天框完全一致。');
 });
+
+test('AntigravityClient.readTranscriptProgress tracks background task completion and ignores IsDaemon tasks', () => {
+  const appDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-bg-progress-test-'));
+  const convId = 'conv-bg-1';
+  const logsDir = path.join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+  fs.mkdirSync(logsDir, { recursive: true });
+  const transcriptPath = path.join(logsDir, 'transcript.jsonl');
+  const fullPath = path.join(logsDir, 'transcript_full.jsonl');
+
+  const baseRecords = [
+    { step_index: 90, source: 'MODEL', type: 'PLANNER_RESPONSE', content: '上一轮回复' },
+    { step_index: 91, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '查额度' },
+    {
+      step_index: 94,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [{ name: 'run_command', args: { CommandLine: 'agy usage', IsDaemon: false } }],
+    },
+    {
+      step_index: 95,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'RUNNING',
+      content: `Command running.\n\nTool is running as a background task with task id: ${convId}/task-95.`,
+    },
+    {
+      step_index: 96,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '正在查询 Antigravity 额度，请稍等。',
+    },
+  ];
+  fs.writeFileSync(
+    transcriptPath,
+    baseRecords.map((r) => JSON.stringify(r)).join('\n') + '\n',
+    'utf8'
+  );
+
+  const client = new AntigravityClient({ appDataDir });
+  const phase1 = client.readTranscriptProgress(convId, 90);
+  assert.equal(phase1.lastUserStep, 91);
+  assert.deepEqual(phase1.pendingTaskIds, [`${convId}/task-95`]);
+  assert.deepEqual(phase1.latestReply, {
+    stepIndex: 96,
+    content: '正在查询 Antigravity 额度，请稍等。',
+  });
+
+  // Task finishes while step 95 STILL retains status: "RUNNING" in transcript.jsonl
+  const phase2Records = [
+    ...baseRecords,
+    {
+      step_index: 97,
+      source: 'SYSTEM',
+      type: 'SYSTEM_MESSAGE',
+      content: `Task id "${convId}/task-95" finished with result:\nquota=100%`,
+    },
+    {
+      step_index: 98,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '截断...',
+      truncated_fields: ['content'],
+    },
+  ];
+  fs.writeFileSync(
+    transcriptPath,
+    phase2Records.map((r) => JSON.stringify(r)).join('\n') + '\n',
+    'utf8'
+  );
+  fs.writeFileSync(
+    fullPath,
+    JSON.stringify({
+      step_index: 98,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '当前 Antigravity 剩余额度为 100%。',
+    }) + '\n',
+    'utf8'
+  );
+
+  const phase2 = client.readTranscriptProgress(convId, 90);
+  assert.deepEqual(phase2.pendingTaskIds, []);
+  assert.equal(phase2.lastTaskFinishedStep, 97);
+  assert.deepEqual(phase2.latestReply, {
+    stepIndex: 98,
+    content: '当前 Antigravity 剩余额度为 100%。',
+  });
+
+  // Daemon background command should NOT block follow-up watching
+  const daemonRecords = [
+    ...phase2Records,
+    { step_index: 99, source: 'USER_EXPLICIT', type: 'USER_INPUT', content: '启动服务' },
+    {
+      step_index: 100,
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      content: '',
+      tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm run dev', IsDaemon: true } }],
+    },
+    {
+      step_index: 101,
+      source: 'MODEL',
+      type: 'GENERIC',
+      status: 'RUNNING',
+      content: `Tool is running as a background task with task id: ${convId}/task-101.`,
+    },
+    { step_index: 102, source: 'MODEL', type: 'PLANNER_RESPONSE', content: '服务已在后台启动。' },
+  ];
+  fs.writeFileSync(
+    transcriptPath,
+    daemonRecords.map((r) => JSON.stringify(r)).join('\n') + '\n',
+    'utf8'
+  );
+  const daemonPhase = client.readTranscriptProgress(convId, 98);
+  assert.deepEqual(daemonPhase.pendingTaskIds, []);
+  assert.equal(daemonPhase.latestReply?.content, '服务已在后台启动。');
+});
+
+test('keeps watching pending background task after forwarding intermediate reply and forwards final result', async () => {
+  const { bridge, store, sentMessages, antigravity } = makeDeps();
+  bridge.config.antigravity.maxWaitMs = 500;
+
+  let pollCall = 0;
+  antigravity.waitUntilIdle = async () => {
+    pollCall += 1;
+    await new Promise((r) => setTimeout(r, 5));
+    return { timedOut: false, runState: 'RUN_STATE_IDLE' };
+  };
+  antigravity.readTranscriptProgress = () => {
+    if (pollCall === 1) {
+      return {
+        lastUserStep: 91,
+        latestReply: { stepIndex: 96, content: '正在查询 Antigravity 额度，请稍等。' },
+        pendingTaskIds: ['conv-1/task-95'],
+        lastTaskFinishedStep: -1,
+      };
+    }
+    if (pollCall === 2) {
+      // Simulate intermediate idle poll while background task is still running
+      return {
+        lastUserStep: 91,
+        latestReply: { stepIndex: 96, content: '正在查询 Antigravity 额度，请稍等。' },
+        pendingTaskIds: ['conv-1/task-95'],
+        lastTaskFinishedStep: -1,
+      };
+    }
+    return {
+      lastUserStep: 91,
+      latestReply: { stepIndex: 98, content: '查询完成：剩余额度 80%。' },
+      pendingTaskIds: [],
+      lastTaskFinishedStep: 97,
+    };
+  };
+
+  await bridge.handleDispatchEvent({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    id: 'evt-bg-1',
+    d: { id: 'msg-bg-1', content: '查额度', author: { user_openid: 'OPENID_OWNER' } },
+  });
+
+  assert.equal(pollCall, 3);
+  assert.equal(store.hasRepliedToMsg('msg-bg-1'), true);
+  assert.deepEqual(
+    sentMessages.map((m) => ({ content: m.content, msgId: m.msgId, msgSeq: m.msgSeq })),
+    [
+      { content: '正在查询 Antigravity 额度，请稍等。', msgId: 'msg-bg-1', msgSeq: 1 },
+      { content: '查询完成：剩余额度 80%。', msgId: 'msg-bg-1', msgSeq: 2 },
+    ]
+  );
+});
+
+test('skips auto-forwarding follow-up PLANNER_RESPONSE if agent manually pushed via MCP during Turn 2', async () => {
+  const { bridge, sentMessages, antigravity } = makeDeps();
+  bridge.config.antigravity.maxWaitMs = 500;
+  bridge.config.behavior.replyAggregateSilenceMs = 0;
+
+  let pollCall = 0;
+  antigravity.waitUntilIdle = async () => {
+    pollCall += 1;
+    if (pollCall === 2) {
+      await bridge.enqueueAggregatedReply({
+        openid: 'OPENID_OWNER',
+        msgId: 'msg-bg-dedup',
+        content: '主动推送：额度还剩 80%。',
+      });
+    }
+    return { timedOut: false, runState: 'RUN_STATE_IDLE' };
+  };
+  antigravity.readTranscriptProgress = () => {
+    if (pollCall === 1) {
+      return {
+        lastUserStep: 10,
+        latestReply: { stepIndex: 12, content: '正在执行耗时命令，请稍等。' },
+        pendingTaskIds: ['conv-1/task-11'],
+        lastTaskFinishedStep: -1,
+      };
+    }
+    return {
+      lastUserStep: 10,
+      latestReply: { stepIndex: 14, content: '主动推送：额度还剩 80%。' },
+      pendingTaskIds: [],
+      lastTaskFinishedStep: 13,
+    };
+  };
+
+  await bridge.handleDispatchEvent({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    id: 'evt-bg-dedup',
+    d: { id: 'msg-bg-dedup', content: '查额度', author: { user_openid: 'OPENID_OWNER' } },
+  });
+
+  assert.equal(pollCall, 2);
+  assert.deepEqual(
+    sentMessages.map((m) => m.content),
+    ['正在执行耗时命令，请稍等。', '主动推送：额度还剩 80%。']
+  );
+});
+
+test('aborts old background watcher cleanly when superseded by a newer QQ message', async () => {
+  const { bridge, sentMessages, antigravity } = makeDeps();
+  bridge.config.antigravity.maxWaitMs = 2000;
+
+  // Seed active session so both messages share the same conversationId
+  bridge.store.setSession('OPENID_OWNER', {
+    conversationId: 'conv-shared-watcher',
+    title: '[QQ] 测试',
+    projectId: 'proj-default',
+    model: 'flash',
+  });
+
+  let releaseFirstWait;
+  let callIndex = 0;
+  antigravity.waitUntilIdle = async (_convId, { signal }) => {
+    callIndex += 1;
+    if (callIndex === 1) {
+      return { timedOut: false, runState: 'RUN_STATE_IDLE' };
+    }
+    if (callIndex === 2) {
+      await new Promise((resolve) => {
+        releaseFirstWait = resolve;
+        signal?.addEventListener('abort', () => resolve(), { once: true });
+      });
+      return { timedOut: false, aborted: true, runState: 'RUN_STATE_CANCELLING' };
+    }
+    return { timedOut: false, runState: 'RUN_STATE_IDLE' };
+  };
+
+  antigravity.readTranscriptProgress = () => {
+    if (callIndex <= 2) {
+      return {
+        lastUserStep: 1,
+        latestReply: { stepIndex: 3, content: '第一条的中间回复' },
+        pendingTaskIds: ['conv-shared-watcher/task-2'],
+        lastTaskFinishedStep: -1,
+      };
+    }
+    return {
+      lastUserStep: 4,
+      latestReply: { stepIndex: 5, content: '第二条的新回复' },
+      pendingTaskIds: [],
+      lastTaskFinishedStep: -1,
+    };
+  };
+
+  const firstDispatch = bridge.handleDispatchEvent({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    id: 'evt-sup-1',
+    d: { id: 'msg-sup-1', content: '第一个任务', author: { user_openid: 'OPENID_OWNER' } },
+  });
+
+  // Yield until first watcher reaches poll #2 and blocks on abort signal
+  await new Promise((r) => setTimeout(r, 20));
+
+  await bridge.handleDispatchEvent({
+    op: 0,
+    t: 'C2C_MESSAGE_CREATE',
+    id: 'evt-sup-2',
+    d: { id: 'msg-sup-2', content: '第二个消息', author: { user_openid: 'OPENID_OWNER' } },
+  });
+  if (releaseFirstWait) releaseFirstWait();
+  await firstDispatch;
+
+  assert.deepEqual(
+    sentMessages.map((m) => m.content),
+    ['第一条的中间回复', '第二条的新回复']
+  );
+});
