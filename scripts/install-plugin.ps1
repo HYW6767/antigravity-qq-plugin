@@ -18,6 +18,7 @@ $itemsToCopy = @(
   "config.example.json",
   "README.md",
   "CHANGELOG.md",
+  "assets",
   "src",
   "dist",
   "rules",

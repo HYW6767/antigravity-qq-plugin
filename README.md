@@ -103,6 +103,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-plugin.ps1
 ```text
 qq-plugin/
 ├── plugin.json                     # Antigravity 插件清单
+├── assets/logo.png                 # 插件图标
 ├── CHANGELOG.md                    # 版本更新日志
 ├── mcp_config.json                 # MCP Server 配置 (qq-bridge-mcp)
 ├── config.example.json             # 配置文件模板（切勿提交含密钥的 config.json）
