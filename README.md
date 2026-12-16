@@ -1,4 +1,8 @@
-# Antigravity QQ Bridge (`qq-bridge`)
+<p align="center">
+  <img src="./assets/logo.png" alt="QQ Bridge Logo" width="160" />
+</p>
+
+<h1 align="center">Antigravity QQ Bridge (<code>qq-bridge</code>)</h1>
 
 一个面向 **Google Antigravity** 的原生插件，让你可以通过 **QQ 官方机器人接口（C2C 私聊）** 在手机 QQ 上远程使用自己电脑上的 Antigravity。
 

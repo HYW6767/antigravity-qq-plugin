@@ -4,6 +4,7 @@
 
 ### 界面与元数据
 - **新增插件图标**：新增 `assets/logo.png` 并在 `plugin.json` 中配置 `logo` 字段。
+- **README 顶部新增插件 Logo**：在 README 标题上方居中展示 `assets/logo.png`。
 
 ## v1.1.5 (2026-12-15)
 
