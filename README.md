@@ -20,7 +20,7 @@
 | 限制项 | 原因与现状 | 推荐替代做法 |
 | :--- | :--- | :--- |
 | **自动切换「极速」权限预设 & 手机端直接点掉电脑原生弹窗** | Antigravity 公开建会话接口不支持直接指定输入框右下角的「极速」审批模式，也没有开放“远程批准电脑端原生安全弹窗”的官方 API；沙箱越界、工作区外文件访问和 MCP 首次授权弹窗均由 Antigravity 平台强制控制。 | 在 Antigravity 全局设置或对话输入框右下角权限盾牌手动调整权限，首次触发 `qq_reply_message` / `qq_send_file` 时点一次 **「总是允许（Always Allow）」**；人在外面偶尔遇到原生弹窗时，建议配合 RustDesk / ToDesk / 向日葵等远程桌面点一下。 |
-| **独立推理等级参数 & 实时校验账号可用模型** | `CreateConversation` 与 `agentapi send-message` 没有独立的推理等级参数，也没有公开的 `ListModels` RPC。 | 直接通过 `/model` 传入带强度后缀的模型（支持周期表代号如 `氢`、`氖高`、`碳`，未指定强度默认补全 `-medium`）；若你的账号未开放某模型，Antigravity 服务端会自动回退至默认可用模型。 |
+| **独立推理等级参数 & 实时校验账号可用模型** | `CreateConversation` 与 `agentapi send-message` 没有独立的推理等级参数，也没有公开的 `ListModels` RPC。 | 直接通过 `/model` 传入带强度后缀的模型（支持周期表代号如 `氢`、`氖高`、`碳`、`氦`，其中 Helium 官方 ID 为 `gemini-helium-*`，未指定强度默认补全 `-medium`）；若你的账号未开放某模型，Antigravity 服务端会自动回退至默认可用模型。 |
 | **远程中断任务（`/cancel`）** | `ConversationService` 公开文档未提供取消运行中对话的 RPC。 | 暂不提供 `/cancel` 指令。 |
 | **超过 200 MB 的单文件发送** | QQ 官方机器人 OpenAPI v2 单文件硬上限为 **200 MB**（直传上限 5 MB，本插件已对 5~200 MB 自动切换官方分片上传）。 | 超过 200 MB 的文件受腾讯服务端硬限制无法直发，需分卷压缩或通过网盘/中转链接发送。 |
 | **Obsidian Prism 主窗口 CDP 特效透传** | Antigravity 的 MCP App 控制台运行在严格隔离的沙箱 `iframe` 内。 | 控制台已自动同步 `obsidian-prism` 的调色板、强调色、圆角、字体与动效参数；但主窗口 WebGL 动态壁纸、鼠标波纹、桌宠、遥测条等 CDP 叠层无法跨帧穿透到控制台内部。 |
@@ -47,7 +47,7 @@
 /list all           列出全部项目会话夹，回复编号或名字即可进入
 /switch <编号>      按编号切换对话（引用历史列表消息再回编号，编号永不过期）
 /switch <id>        按行尾 6 位 ID 跨项目切换对话，例如 /switch e716f0
-/model <名字>       查看或切换模型（支持编号、模糊关键词、周期表代号如 氢/氖高/碳，未指定强度默认中，或完整模型 ID）
+/model <名字>       查看或切换模型（支持编号、模糊关键词、周期表代号如 氢/氖高/碳/氦，Helium 映射为 gemini-helium-*，未指定强度默认中，或完整模型 ID）
 /current            显示当前绑定对话、项目、模型与运行状态
 /help               显示指令帮助
 ```
@@ -107,7 +107,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-plugin.ps1
 ```text
 qq-plugin/
 ├── plugin.json                     # Antigravity 插件清单
-├── assets/logo.png                 # 插件图标
+├── assets/sidebar-icon.svg         # 左侧栏与插件列表极简图标
+├── assets/logo.png                 # 版本页与 README Logo
 ├── CHANGELOG.md                    # 版本更新日志
 ├── mcp_config.json                 # MCP Server 配置 (qq-bridge-mcp)
 ├── config.example.json             # 配置文件模板（切勿提交含密钥的 config.json）

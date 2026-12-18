@@ -1312,7 +1312,7 @@ export class QQBridgeCore {
       });
       lines.push('');
       lines.push(
-        '切换模型：/model <编号|关键词|完整模型id>（支持周期表代号与中英文模糊匹配，如 fl / 氢 / 碳 / 氖高；未指定强度默认中）'
+        '切换模型：/model <编号|关键词|完整模型id>（支持周期表代号与中英文模糊匹配，如 fl / 氢 / 碳 / 氖高 / 氦；未指定强度默认中）'
       );
       await this.sendReply({ openid, msgId, forceText: true, content: lines.join('\n') });
       return { handled: true, command: '/model' };

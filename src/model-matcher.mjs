@@ -20,18 +20,18 @@ const KNOWN_FAMILIES = new Set(['gemini', 'claude', 'gpt', 'deepseek', 'o1', 'o3
 
 const ELEMENT_CODENAME_MAP = {
   氢: 'hydrogen',
+  氦: 'helium',
   碳: 'carbon',
   氖: 'neon',
-  氩: 'argon',
 };
 
 const ELEMENT_CODENAMES = new Set(Object.values(ELEMENT_CODENAME_MAP));
 
 const ELEMENT_SYMBOL_MAP = {
   h: 'hydrogen',
+  he: 'helium',
   c: 'carbon',
   ne: 'neon',
-  ar: 'argon',
 };
 
 const TIER_VALUES = new Set([
@@ -89,7 +89,7 @@ const TYPO_VOCABULARY = [
   'hydrogen',
   'carbon',
   'neon',
-  'argon',
+  'helium',
   'xhigh',
   'high',
   'medium',
@@ -222,7 +222,8 @@ function tokenizeStructuredQuery(raw) {
   for (const rawTok of text.split(' ').filter(Boolean)) {
     for (const tok of splitAndTranslateCjkToken(rawTok)) {
       const canBeElementPosition =
-        expanded.length === 0 || (expanded.length === 2 && expanded[0] === 'gemini');
+        expanded.length === 0 ||
+        ((expanded.length === 1 || expanded.length === 2) && expanded[0] === 'gemini');
       if (expanded.length === 0 && MODEL_FAMILY_MAP[tok] && !ELEMENT_SYMBOL_MAP[tok]) {
         expanded.push(MODEL_FAMILY_MAP[tok]);
       } else if (ELEMENT_CODENAME_MAP[tok]) {
@@ -339,11 +340,16 @@ function scoreModelCandidate(queryNorm, queryCompact, queryTokens, model) {
 
 const DEFAULT_GEMINI4_TIER = 'medium';
 
-function applyDefaultGemini4Tier(modelId) {
-  if (/^gemini-4-(hydrogen|carbon|neon|argon)$/.test(modelId)) {
-    return `${modelId}-${DEFAULT_GEMINI4_TIER}`;
+function canonicalizeGeminiElementId(modelId) {
+  let id = String(modelId || '');
+  // Helium has no "-4-" segment: gemini-4-helium[-tier] / gemini-helium[-tier] -> gemini-helium[-tier]
+  id = id.replace(/^gemini-(?:4-)?helium(?=-|$)/, 'gemini-helium');
+  // Other Gemini 4 elements require "-4-": gemini-hydrogen -> gemini-4-hydrogen
+  id = id.replace(/^gemini-(hydrogen|carbon|neon)(?=-|$)/, 'gemini-4-$1');
+  if (/^gemini-4-(hydrogen|carbon|neon)$/.test(id) || id === 'gemini-helium') {
+    return `${id}-${DEFAULT_GEMINI4_TIER}`;
   }
-  return modelId;
+  return id;
 }
 
 export function resolveModelQuery(query, models = DEFAULT_MODELS) {
@@ -384,7 +390,7 @@ export function resolveModelQuery(query, models = DEFAULT_MODELS) {
       : isStandaloneElementExpr
         ? `gemini-4-${structuredTokens.join('-')}`
         : structuredTokens.join('-');
-    const canonicalId = applyDefaultGemini4Tier(rawCanonicalId);
+    const canonicalId = canonicalizeGeminiElementId(rawCanonicalId);
     const canonicalLower = canonicalId.toLowerCase();
     const matchedPreset = models.find((m) => m.id.toLowerCase() === canonicalLower);
     if (matchedPreset) {

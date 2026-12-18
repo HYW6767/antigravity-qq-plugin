@@ -14,6 +14,7 @@ async function build() {
     format: 'esm',
     platform: 'browser',
     target: ['es2022'],
+    loader: { '.png': 'dataurl' },
     minify: true,
     write: false,
   });

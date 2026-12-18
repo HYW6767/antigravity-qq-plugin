@@ -4,6 +4,7 @@ import {
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
 import qrcode from 'qrcode-generator';
+import pluginLogoUrl from '../assets/logo.png';
 
 const app = new App({ name: 'QQ Bridge Console', version: '1.0.0' }, {});
 
@@ -1370,7 +1371,7 @@ function renderAboutTab(d) {
       <div class="card">
         <div class="version-hero">
           <div class="version-hero-main">
-            <span class="version-hero-icon">${icon('tag', 'lg')}</span>
+            <span class="version-hero-icon"><img src="${pluginLogoUrl}" alt="QQ Bridge Logo" class="version-hero-logo" /></span>
             <div class="card-header">
               <div class="version-hero-title">
                 <span>Antigravity QQ Bridge</span>

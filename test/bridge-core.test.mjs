@@ -391,8 +391,6 @@ test('supports /model Chinese element/tier adaptation and case-insensitive norma
     ['cn19', '/model hygroden', 'gemini-4-hydrogen-medium'],
     ['cn20', '/model 碳', 'gemini-4-carbon-medium'],
     ['cn21', '/model C high', 'gemini-4-carbon-high'],
-    ['cn22', '/model 氩', 'gemini-4-argon-medium'],
-    ['cn23', '/model Ar', 'gemini-4-argon-medium'],
     ['cn24', '/model gemini-4-carbon', 'gemini-4-carbon-medium'],
     ['cn25', '/model 氢超高', 'gemini-4-hydrogen-xhigh'],
   ];
@@ -409,11 +407,13 @@ test('supports /model Chinese element/tier adaptation and case-insensitive norma
 
   assert.match(sentMessages[0].content, /gemini-4-hydrogen-high/);
 
-  // Non-existent element codenames should be rejected without overwriting current model
+  // Non-existent or retired element codenames should be rejected without overwriting current model
   for (const [id, content] of [
     ['cn-bad1', '/model 氮'],
-    ['cn-bad2', '/model 氦'],
+    ['cn-bad2', '/model 锂'],
     ['cn-bad3', '/model 氧'],
+    ['cn-bad4', '/model 氩'],
+    ['cn-bad5', '/model Ar'],
   ]) {
     await bridge.handleDispatchEvent({
       op: 0,
@@ -423,6 +423,40 @@ test('supports /model Chinese element/tier adaptation and case-insensitive norma
     });
     assert.equal(store.getSession('OPENID_OWNER').model, 'gemini-4-hydrogen-xhigh');
     assert.match(sentMessages.at(-1).content, /未找到与/);
+  }
+});
+
+test('supports /model Gemini Helium (氦) matching without -4- segment and omitted version normalization', async () => {
+  const { bridge, store } = makeDeps();
+
+  const cases = [
+    ['he1', '/model 氦', 'gemini-helium-medium'],
+    ['he2', '/model He', 'gemini-helium-medium'],
+    ['he3', '/model he high', 'gemini-helium-high'],
+    ['he4', '/model 氦高', 'gemini-helium-high'],
+    ['he5', '/model 氦超高', 'gemini-helium-xhigh'],
+    ['he6', '/model 氦 低', 'gemini-helium-low'],
+    ['he7', '/model Gemini 氦 high', 'gemini-helium-high'],
+    ['he8', '/model Gemini4 氦', 'gemini-helium-medium'],
+    ['he9', '/model GEMINI-HELIUM-HIGH', 'gemini-helium-high'],
+    ['he10', '/model gemini-helium', 'gemini-helium-medium'],
+    ['he11', '/model helum', 'gemini-helium-medium'],
+    ['he12', '/model Gemini 氢', 'gemini-4-hydrogen-medium'],
+    ['he13', '/model gemini he xhigh', 'gemini-helium-xhigh'],
+  ];
+
+  for (const [id, content, expected] of cases) {
+    await bridge.handleDispatchEvent({
+      op: 0,
+      t: 'C2C_MESSAGE_CREATE',
+      id: `evt-${id}`,
+      d: { id, content, author: { user_openid: 'OPENID_OWNER' } },
+    });
+    assert.equal(
+      store.getSession('OPENID_OWNER').model,
+      expected,
+      `Expected ${content} -> ${expected}`
+    );
   }
 });
 

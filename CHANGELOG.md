@@ -1,10 +1,14 @@
 # 更新日志 (Changelog)
 
-## 未发布
+## v1.1.6 (2026-12-18)
 
-### 界面与元数据
-- **新增插件图标**：新增 `assets/logo.png` 并在 `plugin.json` 中配置 `logo` 字段。
-- **README 顶部新增插件 Logo**：在 README 标题上方居中展示 `assets/logo.png`。
+### 新增与优化
+- **`/model` 适配 Gemini Helium（氦）**：支持 `氦` / `He` / `helium`（含拼写纠错、中英混输、强度后缀，如 `氦高`、`Gemini 氦 xhigh`），映射到官方 ID `gemini-helium-*`（注意无 `-4-`），未指定强度默认 `-medium`；同时 `Gemini 氢` 等省略版本号的写法会自动补全为 `gemini-4-*`。
+- **移除已下线的 `氩`（`Ar` / `gemini-4-argon-*`）代号映射**：避免输入 `/model 氩` 后被 Antigravity 服务端静默回退到默认模型。
+
+### 界面与图标优化
+- **左侧栏与插件列表极简图标**：新增与 Antigravity 原生风格统一的矢量图标 `assets/sidebar-icon.svg`，并设为 `plugin.json` 的 `logo` 字段。
+- **版本页与 README Logo 展示**：在控制台「版本与更新」页居中展示放大版 `assets/logo.png`（由 esbuild 构建内联至单文件控制台），并在 README 顶部居中展示插件 Logo。
 
 ## v1.1.5 (2026-12-15)
 
