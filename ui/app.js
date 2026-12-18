@@ -5,6 +5,7 @@ import {
 } from '@modelcontextprotocol/ext-apps';
 import qrcode from 'qrcode-generator';
 import pluginLogoUrl from '../assets/logo.png';
+import { renderChangelogHtml } from './markdown.js';
 
 const app = new App({ name: 'QQ Bridge Console', version: '1.0.0' }, {});
 
@@ -1144,57 +1145,6 @@ function formatPrismSummary(prism) {
   const ver = prism.version ? `v${prism.version} · ` : '';
   const motion = prism.batterySaver ? 'off (省电模式)' : prism.motionLevel || 'standard';
   return `已自动同步 (${ver}${prism.palette} / ${prism.accentTone} / ${prism.cornerStyle} / motion:${motion})`;
-}
-
-function renderInlineMarkdown(text) {
-  const escaped = esc(text);
-  return escaped
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/`([^`]+)`/g, '<code>$1</code>');
-}
-
-function renderChangelogHtml(markdown) {
-  if (!markdown || !String(markdown).trim()) {
-    return '<p class="hint">暂无更新日志。</p>';
-  }
-  const lines = String(markdown).split(/\r?\n/);
-  const out = [];
-  let inList = false;
-
-  const closeList = () => {
-    if (inList) {
-      out.push('</ul>');
-      inList = false;
-    }
-  };
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim();
-    if (!line || line === '---') {
-      closeList();
-      continue;
-    }
-    if (line.startsWith('## ')) {
-      closeList();
-      out.push(`<h2>${renderInlineMarkdown(line.slice(3))}</h2>`);
-    } else if (line.startsWith('### ')) {
-      closeList();
-      out.push(`<h3>${renderInlineMarkdown(line.slice(4))}</h3>`);
-    } else if (line.startsWith('# ')) {
-      closeList();
-    } else if (line.startsWith('- ')) {
-      if (!inList) {
-        out.push('<ul>');
-        inList = true;
-      }
-      out.push(`<li>${renderInlineMarkdown(line.slice(2))}</li>`);
-    } else {
-      closeList();
-      out.push(`<p class="hint">${renderInlineMarkdown(line)}</p>`);
-    }
-  }
-  closeList();
-  return out.join('');
 }
 
 async function handleCheckUpdate() {
