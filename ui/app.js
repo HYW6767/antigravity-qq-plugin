@@ -51,10 +51,11 @@ let state = {
 let qrPollTimer = null;
 let pairPollTimer = null;
 let lastFocusSyncAt = 0;
+let lastRenderedTab = null;
 
 const ICONS = {
   message:
-    '<path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>',
+    '<path d="M4.25 11.25C4.25 7.15 7.72 4 12 4C16.28 4 19.75 7.15 19.75 11.25C19.75 15.35 16.28 18.5 12 18.5C10.86 18.5 9.78 18.28 8.8 17.88L4.9 19.55L5.88 15.9C4.85 14.62 4.25 13 4.25 11.25Z"/><path d="M12 7.8C12.32 9.55 13.35 10.58 15.1 10.9C13.35 11.22 12.32 12.25 12 14C11.68 12.25 10.65 11.22 8.9 10.9C10.65 10.58 11.68 9.55 12 7.8Z" fill="currentColor" stroke="none"/>',
   refresh:
     '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
   qr: '<rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>',
@@ -718,7 +719,7 @@ function renderQrConnectCard(d) {
       </div>
 
       <div class="qr-layout">
-        <div class="qr-frame">${frameContent}</div>
+        <div class="qr-frame ${qr.status === 'pending' ? 'is-pending' : ''}">${frameContent}</div>
         <div class="stack">
           ${statusHtml}
           <div class="actions">
@@ -1195,15 +1196,15 @@ function renderDiagnosticsTab(d) {
         </div>
 
         <div class="stat-grid">
-          <div class="stat-card">
+          <div class="stat-card stat-recv">
             <span class="hint">通道接收</span>
             <span class="stat-num">${esc(stats.received)}</span>
           </div>
-          <div class="stat-card">
+          <div class="stat-card stat-sent">
             <span class="hint">通道发送</span>
             <span class="stat-num ok">${esc(stats.sent)}</span>
           </div>
-          <div class="stat-card">
+          <div class="stat-card stat-fail">
             <span class="hint">失败 / 异常</span>
             <span class="stat-num err">${esc(stats.failed)}</span>
           </div>
@@ -1318,7 +1319,7 @@ function renderAboutTab(d) {
 
   return `
     <div class="stack">
-      <div class="card">
+      <div class="card version-hero-card">
         <div class="version-hero">
           <div class="version-hero-main">
             <span class="version-hero-icon"><img src="${pluginLogoUrl}" alt="QQ Bridge Logo" class="version-hero-logo" /></span>
@@ -1447,6 +1448,9 @@ function render() {
     ? renderBanner(state.toast.kind, esc(state.toast.text), { dismissId: 'btn-dismiss-toast' })
     : '';
 
+  const isTabSwitch = lastRenderedTab !== null && lastRenderedTab !== state.tab;
+  lastRenderedTab = state.tab;
+
   let bodyHtml = '';
   if (state.tab === 'config') bodyHtml = renderConfigTab(d);
   else if (state.tab === 'behavior') bodyHtml = renderBehaviorTab(d);
@@ -1496,7 +1500,7 @@ function render() {
         </button>
       </div>
 
-      ${bodyHtml}
+      <div class="${isTabSwitch ? 'tab-panel-enter' : ''}">${bodyHtml}</div>
     </div>
   `;
 
