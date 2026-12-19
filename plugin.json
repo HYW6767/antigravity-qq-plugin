@@ -1,7 +1,7 @@
 {
   "name": "qq-bridge",
   "displayName": "QQ Bridge",
-  "version": "1.1.6",
+  "version": "1.1.7",
   "description": "Use your local Antigravity instance remotely via QQ Official Bot API (C2C private chat) with Webhook/WebSocket support and OpenID allowlist.",
   "logo": "assets/sidebar-icon.svg",
   "suggestedPrompts": [
