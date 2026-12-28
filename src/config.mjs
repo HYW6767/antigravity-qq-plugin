@@ -53,6 +53,13 @@ export const DEFAULT_CONFIG = {
     channelContextPrompt: DEFAULT_CHANNEL_CONTEXT_PROMPT,
     sessionFolderPath: DEFAULT_SESSION_FOLDER_PATH,
   },
+  approval: {
+    enabled: false,
+    onlyActiveQQSession: true,
+    tools: ['run_command'],
+    timeoutSec: 120,
+    onTimeout: 'deny', // 'deny' | 'ask'
+  },
   antigravity: {
     defaultModel: 'flash',
     projectId: '',

@@ -1,0 +1,16 @@
+{
+  "qq-remote-approval": {
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/pre-tool-approval.mjs",
+            "timeout": 300
+          }
+        ]
+      }
+    ]
+  }
+}

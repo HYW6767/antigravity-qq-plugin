@@ -18,19 +18,15 @@ $itemsToCopy = @(
   "config.example.json",
   "README.md",
   "CHANGELOG.md",
+  "hooks.json",
   "assets",
+  "scripts",
   "src",
   "dist",
   "rules",
   "skills",
   "sidecars"
 )
-
-# Remove legacy hooks.json if present from an earlier version
-$legacyHooks = Join-Path $TargetDir "hooks.json"
-if (Test-Path $legacyHooks) {
-  Remove-Item -Force $legacyHooks
-}
 
 foreach ($item in $itemsToCopy) {
   $srcPath = Join-Path $SourceDir $item

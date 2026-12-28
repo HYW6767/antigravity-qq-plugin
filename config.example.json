@@ -24,6 +24,13 @@
     "channelContextPrompt": "[渠道：QQ] 你在和 QQ 上的用户对话，对方在手机上，看不到这台电脑的屏幕和文件系统。不要让他去\"打开某个路径\"或\"看某个文件\"。需要给他看东西时，直接发送：图片或视频会显示成照片/视频，其他文件会作为附件发过去。回复尽量简短，适合手机阅读。少使用markdown语法，用户无法渲染",
     "sessionFolderPath": ""
   },
+  "approval": {
+    "enabled": false,
+    "onlyActiveQQSession": true,
+    "tools": ["run_command"],
+    "timeoutSec": 120,
+    "onTimeout": "deny"
+  },
   "antigravity": {
     "defaultModel": "flash",
     "projectId": "",

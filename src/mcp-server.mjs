@@ -182,6 +182,11 @@ const TOOLS = [
         replyAggregateSilenceMs: { type: 'number' },
         channelContextPrompt: { type: 'string' },
         sessionFolderPath: { type: 'string' },
+        approvalEnabled: { type: 'boolean' },
+        approvalOnlyActiveQQSession: { type: 'boolean' },
+        approvalTools: { type: 'array', items: { type: 'string' } },
+        approvalTimeoutSec: { type: 'number' },
+        approvalOnTimeout: { type: 'string', enum: ['deny', 'ask'] },
       },
     },
     _meta: {
@@ -472,6 +477,16 @@ async function buildDashboardData() {
         config.behavior?.channelContextPrompt || DEFAULT_CHANNEL_CONTEXT_PROMPT,
       sessionFolderPath:
         config.behavior?.sessionFolderPath || DEFAULT_SESSION_FOLDER_PATH,
+      approvalEnabled: config.approval?.enabled === true,
+      approvalOnlyActiveQQSession: config.approval?.onlyActiveQQSession !== false,
+      approvalTools: Array.isArray(config.approval?.tools)
+        ? config.approval.tools
+        : ['run_command'],
+      approvalTimeoutSec:
+        typeof config.approval?.timeoutSec === 'number'
+          ? Math.min(280, Math.max(15, Math.floor(config.approval.timeoutSec)))
+          : 120,
+      approvalOnTimeout: config.approval?.onTimeout === 'ask' ? 'ask' : 'deny',
     },
     sidecar: {
       running: Boolean(sidecar.running),
@@ -486,6 +501,7 @@ async function buildDashboardData() {
       },
       stats,
       recentLogs,
+      pendingApprovals: Array.isArray(sidecar.pendingApprovals) ? sidecar.pendingApprovals : [],
     },
     pairing,
     sessions,
@@ -581,6 +597,32 @@ export async function handleToolCall(name, args = {}) {
     }
     if (typeof args.channelContextPrompt === 'string') {
       next.behavior.channelContextPrompt = args.channelContextPrompt.trim();
+    }
+    if (!next.approval || typeof next.approval !== 'object') {
+      next.approval = {
+        enabled: false,
+        onlyActiveQQSession: true,
+        tools: ['run_command'],
+        timeoutSec: 120,
+        onTimeout: 'deny',
+      };
+    }
+    if (typeof args.approvalEnabled === 'boolean') {
+      next.approval.enabled = args.approvalEnabled;
+    }
+    if (typeof args.approvalOnlyActiveQQSession === 'boolean') {
+      next.approval.onlyActiveQQSession = args.approvalOnlyActiveQQSession;
+    }
+    if (Array.isArray(args.approvalTools)) {
+      next.approval.tools = args.approvalTools
+        .map((t) => String(t || '').trim())
+        .filter(Boolean);
+    }
+    if (typeof args.approvalTimeoutSec === 'number' && Number.isFinite(args.approvalTimeoutSec)) {
+      next.approval.timeoutSec = Math.min(280, Math.max(15, Math.floor(args.approvalTimeoutSec)));
+    }
+    if (args.approvalOnTimeout === 'ask' || args.approvalOnTimeout === 'deny') {
+      next.approval.onTimeout = args.approvalOnTimeout;
     }
     if (typeof args.sessionFolderPath === 'string') {
       next.behavior.sessionFolderPath = args.sessionFolderPath.trim();

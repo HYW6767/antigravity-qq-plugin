@@ -246,6 +246,35 @@ export function createIpcServer({ bridge, configPath, onReloadConfig, logger = c
       return sendJson(res, 200, { ok: true });
     }
 
+    if (req.method === 'GET' && urlPath === '/ipc/approvals') {
+      return sendJson(res, 200, {
+        ok: true,
+        pendingApprovals: bridge.getPendingApprovalsSnapshot(),
+      });
+    }
+
+    if (req.method === 'POST' && urlPath === '/ipc/approval/request') {
+      let body = {};
+      try {
+        const raw = await readRawBody(req);
+        if (raw.length > 0) body = JSON.parse(raw.toString('utf8'));
+      } catch {
+        return sendJson(res, 400, { ok: false, decision: 'deny', error: 'Invalid JSON body' });
+      }
+      try {
+        const result = await bridge.requestToolApproval(body);
+        return sendJson(res, 200, { ok: true, ...result });
+      } catch (err) {
+        logger.error('[qq-bridge] IPC approval request failed:', err);
+        const fallback = bridge.getApprovalConfig().onTimeout === 'ask' ? 'ask' : 'deny';
+        return sendJson(res, 500, {
+          ok: false,
+          decision: fallback,
+          reason: `Sidecar 审批处理异常：${err.message}`,
+        });
+      }
+    }
+
     return sendJson(res, 404, { error: 'Not found' });
   });
 

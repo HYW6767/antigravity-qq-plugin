@@ -19,7 +19,7 @@
 
 | 限制项 | 原因与现状 | 推荐替代做法 |
 | :--- | :--- | :--- |
-| **自动切换「极速」权限预设 & 手机端直接点掉电脑原生弹窗** | Antigravity 公开建会话接口不支持直接指定输入框右下角的「极速」审批模式，也没有开放“远程批准电脑端原生安全弹窗”的官方 API；沙箱越界、工作区外文件访问和 MCP 首次授权弹窗均由 Antigravity 平台强制控制。 | 在 Antigravity 全局设置或对话输入框右下角权限盾牌手动调整权限，首次触发 `qq_reply_message` / `qq_send_file` 时点一次 **「总是允许（Always Allow）」**；人在外面偶尔遇到原生弹窗时，建议配合 RustDesk / ToDesk / 向日葵等远程桌面点一下。 |
+| **自动切换「极速」权限预设 & 接管平台强制弹窗** | Antigravity 公开建会话接口不支持直接指定「极速」审批模式，也没有提供远程点掉已弹出原生 UI 弹窗的 API；显式 deny 规则与 MCP 首次授权弹窗仍由平台强制控制。 | 可在「行为设置 → QQ 远程审批（实验性）」开启官方 `PreToolUse` 钩子，在默认会询问的工具执行**前**发到 QQ 回复 `同意` / `拒绝` / `电脑确认`（返回 `auto_approve` / `deny` / `ask`，默认关闭且超时自动拒绝）；如需完整手机端操作体验，也可开启 Antigravity 官方 `Remote Control`。 |
 | **独立推理等级参数 & 实时校验账号可用模型** | `CreateConversation` 与 `agentapi send-message` 没有独立的推理等级参数，也没有公开的 `ListModels` RPC。 | 直接通过 `/model` 传入带强度后缀的模型（支持周期表代号如 `氢`、`氖高`、`碳`、`氦`，其中 Helium 官方 ID 为 `gemini-helium-*`，未指定强度默认补全 `-medium`）；若你的账号未开放某模型，Antigravity 服务端会自动回退至默认可用模型。 |
 | **远程中断任务（`/cancel`）** | `ConversationService` 公开文档未提供取消运行中对话的 RPC。 | 暂不提供 `/cancel` 指令。 |
 | **超过 200 MB 的单文件发送** | QQ 官方机器人 OpenAPI v2 单文件硬上限为 **200 MB**（直传上限 5 MB，本插件已对 5~200 MB 自动切换官方分片上传）。 | 超过 200 MB 的文件受腾讯服务端硬限制无法直发，需分卷压缩或通过网盘/中转链接发送。 |
@@ -62,6 +62,18 @@
   - **渠道上下文说明**：可自定义每次随消息交给 Agent 的手机端交互提示词，支持一键恢复默认。
   - **会话文件夹路径**：支持 **Windows 原生弹窗选择**、**面板内目录浏览**、**常用目录快捷标签**（默认 `~/.gemini/antigravity/qq-workspace`），并会自动注册为 Antigravity 左侧项目栏可见项目。
 - **通道诊断、独立「版本与更新」页**：结构化记录每一次收发、热更新与失败日志，支持按类型筛选与一键清空；提供独立的「版本与更新」标签页查看版本与运行环境信息、一键检查 GitHub 最新版本并阅读 [CHANGELOG.md](./CHANGELOG.md)。
+
+### 5. QQ 远程审批（`PreToolUse` 钩子，实验性，默认关闭）
+- **在工具执行前发到 QQ 确认**：通过插件级 `hooks.json` 与 `scripts/pre-tool-approval.mjs` 实现，在控制台「行为设置 → QQ 远程审批」中开启即可（首次升级/安装后需重载一次 `qq-bridge` 插件或重启 Antigravity 以加载 `hooks.json`）。
+- **默认安全策略（Fail-closed）**：
+  - 默认**关闭**总开关，且默认开启**仅拦截当前 QQ 绑定的对话**（不影响电脑端日常工作）。
+  - 支持按工具勾选拦截范围（默认仅 `run_command`，可选 `write_file` / `edit_file` / `search_web` / `invoke_subagent` / `call_mcp_tool`），插件自身的 QQ 回复/发文件/状态工具始终自动放行以防死锁。
+  - 等待超时（15–280 秒，默认 120 秒）或本机 Sidecar 离线/异常时，钩子始终以退出码 `0` 返回 `deny`（也可改为 `ask` 回退电脑端弹窗），避免 Antigravity 钩子默认的 fail-open 意外放行。
+- **手机端回复指令**（仅在存在待审批请求时生效，不会误拦普通聊天里的 `ok` / `1`）：
+  - **同意执行**：`同意` / `允许` / `批准` / `y` / `yes` / `ok` / `1`（多条待审批时可带 4 位编号，如 `同意 A3F9`）
+  - **拒绝执行**：`拒绝` / `不同意` / `取消` / `n` / `no` / `0`（如 `拒绝 A3F9`）
+  - **转电脑弹窗**：`电脑确认` / `转电脑` / `ask`
+- **边界提醒**：`auto_approve` 仅接管默认会弹出询问的工具调用，仍尊重显式 `deny` 规则，也不会接管 MCP 首次授权等平台强制弹窗；开启后 QQ 白名单等同于本机执行审批入口，请严格保持仅限本人 `allowedOpenIds`。如需完整的手机端远程查看与操作体验，也可在电脑端 `Settings > System > Environments > Remote Control` 开启 Antigravity 官方 `Remote Control`。
 
 ---
 
@@ -110,6 +122,7 @@ qq-plugin/
 ├── assets/sidebar-icon.svg         # 左侧栏与插件列表极简图标
 ├── assets/logo.png                 # 版本页与 README Logo
 ├── CHANGELOG.md                    # 版本更新日志
+├── hooks.json                      # PreToolUse 远程审批钩子（默认关闭，需在控制台开启）
 ├── mcp_config.json                 # MCP Server 配置 (qq-bridge-mcp)
 ├── config.example.json             # 配置文件模板（切勿提交含密钥的 config.json）
 ├── sidecars/qq-bridge/sidecar.json # Antigravity 托管的后台 Sidecar 定义
@@ -117,6 +130,7 @@ qq-plugin/
 ├── skills/qq-bridge/SKILL.md       # 配置与排障 Skill
 ├── scripts/
 │   ├── build-ui.mjs                # 使用 esbuild 将 ui/ 打包为单文件 dist/console.html
+│   ├── pre-tool-approval.mjs       # PreToolUse 远程审批钩子脚本（fail-closed）
 │   └── install-plugin.ps1          # 一键安装/覆盖升级脚本（保留已有 config.json）
 ├── src/
 │   ├── sidecar-entry.mjs           # Sidecar 入口与热重载传输管理

@@ -1,5 +1,11 @@
 # 更新日志 (Changelog)
 
+## v1.2.0 (2026-12-28)
+
+### 新增功能
+- **QQ 远程审批（`PreToolUse` 钩子，实验性，默认关闭）**：新增插件级 `hooks.json` 与 `scripts/pre-tool-approval.mjs`，并在 Sidecar / 控制台「行为设置」中提供总开关、仅拦截 QQ 绑定会话、可配置工具列表（默认 `run_command`）、超时秒数（15–280 秒，默认 120）与超时/离线默认策略（默认 `deny` 实现 fail-closed）；触发审批后可在 QQ 回复 `同意` / `拒绝` / `电脑确认`（多条待审批支持带 4 位编号如 `同意 A3F9`）。
+- **文档更新**：在 `README.md` 中新增 QQ 远程审批配置说明、安全边界与回复指令，并补充 Antigravity 官方 `Remote Control` 方案提示。
+
 ## v1.1.7 (2026-12-19)
 
 ### 界面优化

@@ -1623,6 +1623,43 @@ input[type='number'].input {
   filter: brightness(1.08);
 }
 
+.approval-tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.approval-tool-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-well);
+  color: var(--ui-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.approval-tool-item:hover {
+  border-color: color-mix(in srgb, var(--ui-accent) 42%, var(--ui-border));
+  color: var(--ui-text);
+}
+
+.approval-tool-item input[type='checkbox'] {
+  accent-color: var(--ui-accent);
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  cursor: pointer;
+}
+
 /* ============================================================
    Responsive (Antigravity narrow aux_pane)
    ============================================================ */

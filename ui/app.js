@@ -499,6 +499,14 @@ async function handleSaveBehavior(e) {
     replyAggregateSilenceMs: Math.max(0, Number(fd.get('replyAggregateSilenceMs') ?? 1500)),
     channelContextPrompt: String(fd.get('channelContextPrompt') || '').trim(),
     sessionFolderPath: String(fd.get('sessionFolderPath') || '').trim(),
+    approvalEnabled: fd.get('approvalEnabled') === 'on',
+    approvalOnlyActiveQQSession: fd.get('approvalOnlyActiveQQSession') === 'on',
+    approvalTools: fd
+      .getAll('approvalTools')
+      .map((t) => String(t || '').trim())
+      .filter(Boolean),
+    approvalTimeoutSec: Math.min(280, Math.max(15, Number(fd.get('approvalTimeoutSec') ?? 120))),
+    approvalOnTimeout: fd.get('approvalOnTimeout') === 'ask' ? 'ask' : 'deny',
   };
 
   try {
@@ -877,15 +885,28 @@ function renderConfigTab(d) {
 
 function renderBehaviorTab(d) {
   const cfg = d.config;
+  const approvalTools = Array.isArray(cfg.approvalTools) ? cfg.approvalTools : ['run_command'];
+  const pendingApprovals = Array.isArray(d.sidecar?.pendingApprovals)
+    ? d.sidecar.pendingApprovals
+    : [];
+  const toolOptions = [
+    { id: 'run_command', label: 'run_command（终端命令）' },
+    { id: 'write_file', label: 'write_file（写入文件）' },
+    { id: 'edit_file', label: 'edit_file（编辑文件）' },
+    { id: 'search_web', label: 'search_web（网页搜索）' },
+    { id: 'invoke_subagent', label: 'invoke_subagent（启动子代理）' },
+    { id: 'call_mcp_tool', label: 'call_mcp_tool（调用 MCP 工具）' },
+  ];
 
   return `
-    <form id="behavior-form" class="card">
-      <div class="card-header">
-        <h2>${icon('sliders')} 行为设置</h2>
-        <p class="hint">通道收到消息后怎么处理。改完点「保存设置」，所有设置立即热生效，无需重启。</p>
-      </div>
+    <form id="behavior-form" class="stack">
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('sliders')} 行为设置</h2>
+          <p class="hint">通道收到消息后怎么处理。改完点「保存设置」，所有设置立即热生效，无需重启。</p>
+        </div>
 
-      <div class="setting-list">
+        <div class="setting-list">
         <div class="setting-row-item">
           ${renderSwitchRow({
             name: 'allowOtherSessionsPush',
@@ -1002,6 +1023,95 @@ function renderBehaviorTab(d) {
               : ''
           }
           <p class="hint">支持弹窗选择、面板内点击浏览或一键点选常用目录（新建 QQ 对话将默认落在此目录）。</p>
+        </div>
+      </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2>${icon('shield')} QQ 远程审批（PreToolUse 钩子，实验性）</h2>
+          <p class="hint">在工具执行前拦截并发送到 QQ，回复「同意 / 拒绝 / 电脑确认」后返回决策；默认关闭。</p>
+        </div>
+
+        ${renderBanner(
+          'warn',
+          '<strong>安全提示：</strong>开启后 QQ 白名单即成为本机执行审批入口，请仅保留本人账号。<code>auto_approve</code> 仅接管默认会弹出询问的调用，仍尊重显式 deny 规则，也不会接管 MCP 首次授权等平台强制弹窗。首次安装后需重载插件以加载 <code>hooks.json</code>。'
+        )}
+
+        <div class="setting-list">
+          <div class="setting-row-item">
+            ${renderSwitchRow({
+              name: 'approvalEnabled',
+              title: '启用 QQ 远程审批',
+              description: '开启后，命中下方工具列表的调用会先推送到 QQ 等待你确认。',
+              checked: Boolean(cfg.approvalEnabled),
+            })}
+          </div>
+
+          <div class="setting-row-item">
+            ${renderSwitchRow({
+              name: 'approvalOnlyActiveQQSession',
+              title: '仅拦截当前 QQ 绑定的对话',
+              description: '推荐开启，避免你在电脑上正常干活时频繁往 QQ 发审批消息。',
+              checked: cfg.approvalOnlyActiveQQSession !== false,
+            })}
+          </div>
+
+          <div class="setting-row-item">
+            <span class="setting-title">拦截的工具类型</span>
+            <div class="approval-tool-grid">
+              ${toolOptions
+                .map(
+                  (t) => `
+                <label class="approval-tool-item">
+                  <input type="checkbox" name="approvalTools" value="${esc(t.id)}" ${approvalTools.includes(t.id) ? 'checked' : ''} />
+                  <span class="mono">${esc(t.label)}</span>
+                </label>`
+                )
+                .join('')}
+            </div>
+            <p class="hint">插件自身的 QQ 回复/发文件/状态工具始终自动放行，防止死锁。</p>
+          </div>
+
+          <div class="setting-row-item">
+            <div class="grid">
+              <div class="field">
+                <label for="approvalTimeoutSec">等待审批超时（秒）</label>
+                <input id="approvalTimeoutSec" name="approvalTimeoutSec" type="number" min="15" max="280" step="1" class="input mono" value="${esc(cfg.approvalTimeoutSec ?? 120)}" />
+                <p class="hint">范围 15–280 秒（默认 120 秒，预留于钩子 300 秒上限内）。</p>
+              </div>
+              <div class="field">
+                <label for="approvalOnTimeout">超时或通道离线时的默认动作</label>
+                <select id="approvalOnTimeout" name="approvalOnTimeout" class="select">
+                  <option value="deny" ${cfg.approvalOnTimeout !== 'ask' ? 'selected' : ''}>自动拒绝执行（Fail-closed，推荐）</option>
+                  <option value="ask" ${cfg.approvalOnTimeout === 'ask' ? 'selected' : ''}>回退到电脑端弹窗确认</option>
+                </select>
+                <p class="hint">钩子异常时始终以退出码 0 输出该决策，避免 Antigravity 默认放行。</p>
+              </div>
+            </div>
+          </div>
+
+          ${
+            pendingApprovals.length > 0
+              ? `<div class="setting-row-item">
+                  <span class="setting-title">当前待审批（${pendingApprovals.length}）</span>
+                  <div class="session-list">
+                    ${pendingApprovals
+                      .map(
+                        (item) => `
+                      <div class="session-item">
+                        <div style="min-width:0;flex:1;">
+                          <div class="mono"><strong>#${esc(item.id)}</strong> · ${esc(item.toolName)}</div>
+                          <div class="hint mono">${esc(item.summary)}</div>
+                        </div>
+                        <span class="badge warn">等待 QQ 回复</span>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>
+                </div>`
+              : ''
+          }
         </div>
       </div>
 

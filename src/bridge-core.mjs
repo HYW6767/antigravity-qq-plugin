@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -77,6 +78,54 @@ function formatAttachmentsBlock(attachments) {
   return lines.join('\n');
 }
 
+const INTERNAL_QQ_TOOLS = new Set([
+  'mcp_qq-bridge_qq-bridge-mcp_qq_reply_message',
+  'mcp_qq-bridge_qq-bridge-mcp_qq_send_file',
+  'mcp_qq-bridge_qq-bridge-mcp_qq_get_status',
+]);
+
+function truncatePreview(text, maxLen = 280) {
+  const s = String(text ?? '').trim();
+  if (s.length <= maxLen) return s;
+  return `${s.slice(0, maxLen)}…（已截断，共 ${s.length} 字）`;
+}
+
+function formatToolApprovalSummary(toolName, args = {}) {
+  if (!args || typeof args !== 'object') {
+    return '参数：（无）';
+  }
+  if (toolName === 'run_command') {
+    const lines = [];
+    if (args.toolSummary) lines.push(`摘要：${truncatePreview(args.toolSummary, 100)}`);
+    if (args.CommandLine) lines.push(`命令：${truncatePreview(args.CommandLine, 320)}`);
+    if (args.BypassSandbox) lines.push('注意：请求绕过沙箱 (BypassSandbox=true)');
+    return lines.length > 0 ? lines.join('\n') : '命令：（空）';
+  }
+  if (toolName === 'write_file' || toolName === 'edit_file') {
+    const lines = [];
+    if (args.Path) lines.push(`文件：${args.Path}`);
+    if (typeof args.Content === 'string') {
+      lines.push(`写入长度：${args.Content.length} 字符`);
+    } else if (typeof args.Replacement === 'string') {
+      lines.push(`替换长度：${args.Replacement.length} 字符`);
+    }
+    return lines.length > 0 ? lines.join('\n') : '参数：（无）';
+  }
+  if (toolName === 'call_mcp_tool') {
+    const server = args.ServerName || 'unknown';
+    const tool = args.ToolName || 'unknown';
+    return `MCP：${server} / ${tool}`;
+  }
+  if (toolName === 'search_web') {
+    return `搜索：${truncatePreview(args.query || '', 180)}`;
+  }
+  try {
+    return `参数：${truncatePreview(JSON.stringify(args), 240)}`;
+  } catch {
+    return '参数：（无法序列化）';
+  }
+}
+
 export class QQBridgeCore {
   /**
    * @param {{
@@ -112,6 +161,8 @@ export class QQBridgeCore {
     this.replyBuffers = new Map(); // openid -> { parts: [], msgId, timer, waiters: [] }
     this.activeWatchers = new Map(); // conversationId -> AbortController
     this._agentReplySeqByMsg = new Map(); // msgId -> count of agent/manual replies
+    this.pendingApprovals = new Map(); // approvalId -> pending entry
+    this._lastApprovalByOpenId = new Map(); // openid -> approvalId
 
     this._loadPersistedLogs();
     this._recordLog('info', 'sys', 'startup', null, `QQ Bridge 已启动 (mode=${config.qq.mode})`);
@@ -198,12 +249,13 @@ export class QQBridgeCore {
     if (!nextConfig) return;
     this.config = nextConfig;
     const b = this.getBehavior();
+    const a = this.getApprovalConfig();
     this._recordLog(
       'info',
       'sys',
       'config_reloaded',
       null,
-      `配置已热更新（跨会话推送=${b.allowOtherSessionsPush ? '开' : '关'}，附件合并=${b.attachmentMergeWindowMs}ms，字数上限=${b.maxReplyChars}）`
+      `配置已热更新（跨会话推送=${b.allowOtherSessionsPush ? '开' : '关'}，附件合并=${b.attachmentMergeWindowMs}ms，字数上限=${b.maxReplyChars}，远程审批=${a.enabled ? '开' : '关'}）`
     );
   }
 
@@ -227,6 +279,331 @@ export class QQBridgeCore {
           : DEFAULT_CHANNEL_CONTEXT_PROMPT,
       sessionFolderPath:
         String(b.sessionFolderPath || '').trim() || DEFAULT_SESSION_FOLDER_PATH,
+    };
+  }
+
+  getApprovalConfig() {
+    const a = this.config.approval || {};
+    const tools = Array.isArray(a.tools)
+      ? a.tools.map((t) => String(t || '').trim()).filter(Boolean)
+      : ['run_command'];
+    const rawTimeout = Number(a.timeoutSec);
+    const timeoutSec = Number.isFinite(rawTimeout)
+      ? Math.min(280, Math.max(15, Math.floor(rawTimeout)))
+      : 120;
+    return {
+      enabled: a.enabled === true,
+      onlyActiveQQSession: a.onlyActiveQQSession !== false,
+      tools,
+      timeoutSec,
+      onTimeout: a.onTimeout === 'ask' ? 'ask' : 'deny',
+    };
+  }
+
+  _isApprovalToolMatched(toolName, tools) {
+    if (!toolName || INTERNAL_QQ_TOOLS.has(toolName)) return false;
+    if (!Array.isArray(tools) || tools.length === 0) return false;
+    return tools.some((pattern) => {
+      const p = String(pattern || '').trim();
+      if (!p) return false;
+      if (p === '*' || p === toolName) return true;
+      if (p.startsWith('re:')) {
+        try {
+          return new RegExp(p.slice(3)).test(toolName);
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    });
+  }
+
+  _generateApprovalId() {
+    for (let i = 0; i < 20; i += 1) {
+      const id = crypto.randomBytes(2).toString('hex').toUpperCase();
+      if (!this.pendingApprovals.has(id)) return id;
+    }
+    return `${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  }
+
+  resolveApprovalTargetOpenId({ conversationId, rootConversationId } = {}) {
+    const sessions = Object.entries(this.store.listSessions());
+    const targetIds = new Set([conversationId, rootConversationId].filter(Boolean));
+
+    if (targetIds.size > 0) {
+      for (const [openid, info] of sessions) {
+        if (info?.conversationId && targetIds.has(info.conversationId) && this.isAuthorized(openid)) {
+          return openid;
+        }
+      }
+    }
+
+    const approval = this.getApprovalConfig();
+    if (approval.onlyActiveQQSession) {
+      return null;
+    }
+
+    const allowed = this.config.security?.allowedOpenIds || [];
+    if (allowed.length > 0) return allowed[0];
+
+    const sorted = sessions
+      .filter(([openid]) => this.isAuthorized(openid))
+      .sort((a, b) => String(b[1].updatedAt || '').localeCompare(String(a[1].updatedAt || '')));
+    return sorted[0]?.[0] || null;
+  }
+
+  _cleanupPendingApproval(approvalId) {
+    const entry = this.pendingApprovals.get(approvalId);
+    if (!entry) return null;
+    if (entry.timer) clearTimeout(entry.timer);
+    this.pendingApprovals.delete(approvalId);
+    if (this._lastApprovalByOpenId.get(entry.openid) === approvalId) {
+      this._lastApprovalByOpenId.delete(entry.openid);
+      // Point to another still-pending approval for the same user, if any
+      const remaining = [...this.pendingApprovals.values()]
+        .filter((e) => e.openid === entry.openid)
+        .sort((a, b) => b.createdAt - a.createdAt);
+      if (remaining[0]) {
+        this._lastApprovalByOpenId.set(entry.openid, remaining[0].id);
+      }
+    }
+    return entry;
+  }
+
+  getPendingApprovalsSnapshot() {
+    return [...this.pendingApprovals.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((e) => ({
+        id: e.id,
+        openid: e.openid,
+        conversationId: e.conversationId || null,
+        toolName: e.toolName,
+        summary: e.summary,
+        createdAt: new Date(e.createdAt).toISOString(),
+        expiresAt: new Date(e.expiresAt).toISOString(),
+      }));
+  }
+
+  /**
+   * Handle a PreToolUse remote approval request by notifying QQ and waiting for reply.
+   * Returns an Antigravity PreToolUse decision: allow | auto_approve | deny | ask.
+   */
+  async requestToolApproval({
+    toolCall,
+    toolName: directToolName,
+    args: directArgs,
+    conversationId,
+    rootConversationId,
+    cwd,
+    timeoutMs: timeoutMsOverride,
+  } = {}) {
+    const approval = this.getApprovalConfig();
+    if (!approval.enabled) {
+      return { decision: 'allow', skipped: true, reason: 'approval_disabled' };
+    }
+
+    const toolName = String(directToolName || toolCall?.name || '').trim();
+    const args = directArgs || toolCall?.args || {};
+    if (!this._isApprovalToolMatched(toolName, approval.tools)) {
+      return { decision: 'allow', skipped: true, reason: 'tool_not_matched' };
+    }
+
+    const openid = this.resolveApprovalTargetOpenId({ conversationId, rootConversationId });
+    if (!openid) {
+      return { decision: 'allow', skipped: true, reason: 'no_target_qq_session' };
+    }
+
+    const approvalId = this._generateApprovalId();
+    const waitMs =
+      typeof timeoutMsOverride === 'number' && timeoutMsOverride > 0
+        ? timeoutMsOverride
+        : approval.timeoutSec * 1000;
+    const waitSecLabel =
+      waitMs >= 1000 ? `${Math.round(waitMs / 1000)} 秒` : `${Math.round(waitMs)} 毫秒`;
+    const now = Date.now();
+    const summary = formatToolApprovalSummary(toolName, args);
+    const timeoutAction = approval.onTimeout;
+    const msgId = this.store.getSession(openid)?.lastMsgId || undefined;
+
+    let resolvePromise;
+    const decisionPromise = new Promise((resolve) => {
+      resolvePromise = resolve;
+    });
+
+    const entry = {
+      id: approvalId,
+      openid,
+      conversationId: conversationId || rootConversationId || null,
+      toolName,
+      summary,
+      createdAt: now,
+      expiresAt: now + waitMs,
+      timer: null,
+      resolve: resolvePromise,
+    };
+
+    this.pendingApprovals.set(approvalId, entry);
+    this._lastApprovalByOpenId.set(openid, approvalId);
+
+    entry.timer = setTimeout(() => {
+      const removed = this._cleanupPendingApproval(approvalId);
+      if (!removed) return;
+      const reason =
+        timeoutAction === 'ask'
+          ? `QQ 远程审批 #${approvalId} 超时，已回退到电脑端弹窗确认。`
+          : `QQ 远程审批 #${approvalId} 超时，已自动拒绝执行。`;
+      this._recordLog('warn', 'sys', 'approval_timeout', openid, reason);
+      Promise.resolve(
+        this._deliverReply({
+          openid,
+          msgId,
+          forceText: true,
+          content: reason,
+        })
+      ).catch(() => {});
+      removed.resolve({
+        decision: timeoutAction,
+        approvalId,
+        timedOut: true,
+        reason,
+      });
+    }, waitMs);
+
+    const promptLines = [
+      `【待批准操作 #${approvalId}】`,
+      `工具：${toolName}`,
+      summary,
+    ];
+    if (cwd) promptLines.push(`目录：${cwd}`);
+    promptLines.push(
+      '',
+      `请在 ${waitSecLabel} 内回复：`,
+      `- 同意（或 y / yes / 1 / 同意 ${approvalId}）`,
+      `- 拒绝（或 n / no / 0 / 拒绝 ${approvalId}）`,
+      '- 电脑确认（或 ask）',
+      `超时将自动${timeoutAction === 'ask' ? '回退到电脑端弹窗确认' : '拒绝执行'}。`
+    );
+
+    try {
+      await this._deliverReply({
+        openid,
+        msgId,
+        forceText: true,
+        content: promptLines.join('\n'),
+      });
+      this._recordLog(
+        'info',
+        'sys',
+        'approval_requested',
+        openid,
+        `发起远程审批 #${approvalId}（${toolName}）`
+      );
+    } catch (err) {
+      this._cleanupPendingApproval(approvalId);
+      const reason = `发送 QQ 审批提示失败（${err.message}），已按安全策略处理。`;
+      this._recordLog('error', 'sys', 'approval_send_failed', openid, reason);
+      return {
+        decision: timeoutAction,
+        approvalId,
+        error: err.message,
+        reason,
+      };
+    }
+
+    return decisionPromise;
+  }
+
+  async _tryHandleApprovalReply({ openid, msgId, rawContent }) {
+    if (!rawContent || this.pendingApprovals.size === 0) return null;
+
+    let action = null;
+    let explicitId = null;
+
+    const approveMatch = rawContent.match(
+      /^(同意|允许|批准|执行|确认|ok|yes|y|1)(?:\s+#?([a-z0-9]{4,8}))?$/i
+    );
+    const denyMatch = !approveMatch
+      ? rawContent.match(/^(拒绝|不同意|取消|拦截|阻止|否|no|n|0)(?:\s+#?([a-z0-9]{4,8}))?$/i)
+      : null;
+    const askMatch =
+      !approveMatch && !denyMatch
+        ? rawContent.match(/^(电脑确认|转电脑|桌面确认|弹窗|ask)(?:\s+#?([a-z0-9]{4,8}))?$/i)
+        : null;
+
+    if (approveMatch) {
+      action = 'auto_approve';
+      explicitId = approveMatch[2] ? approveMatch[2].toUpperCase() : null;
+    } else if (denyMatch) {
+      action = 'deny';
+      explicitId = denyMatch[2] ? denyMatch[2].toUpperCase() : null;
+    } else if (askMatch) {
+      action = 'ask';
+      explicitId = askMatch[2] ? askMatch[2].toUpperCase() : null;
+    } else {
+      return null;
+    }
+
+    let targetId = null;
+    if (explicitId) {
+      const candidate = this.pendingApprovals.get(explicitId);
+      if (candidate && candidate.openid === openid) {
+        targetId = explicitId;
+      }
+    } else {
+      const lastId = this._lastApprovalByOpenId.get(openid);
+      if (lastId && this.pendingApprovals.has(lastId)) {
+        targetId = lastId;
+      }
+    }
+
+    if (!targetId) return null;
+
+    const entry = this._cleanupPendingApproval(targetId);
+    if (!entry) return null;
+
+    const labelMap = {
+      auto_approve: `已批准 #${entry.id}（${entry.toolName}），继续执行。`,
+      deny: `已拒绝 #${entry.id}（${entry.toolName}），已阻止执行。`,
+      ask: `已将 #${entry.id}（${entry.toolName}）转交电脑端弹窗确认。`,
+    };
+    const reasonMap = {
+      auto_approve: `用户已在 QQ 批准操作 #${entry.id}。`,
+      deny: `用户已在 QQ 拒绝操作 #${entry.id}。`,
+      ask: `用户选择在电脑端确认操作 #${entry.id}。`,
+    };
+
+    const remainingCount = [...this.pendingApprovals.values()].filter(
+      (e) => e.openid === openid
+    ).length;
+    const suffix = remainingCount > 0 ? `\n（另有 ${remainingCount} 条待审批操作）` : '';
+
+    this._recordLog(
+      'info',
+      'sys',
+      'approval_decision',
+      openid,
+      `审批 #${entry.id} -> ${action}（${entry.toolName}）`
+    );
+
+    entry.resolve({
+      decision: action,
+      approvalId: entry.id,
+      decidedBy: openid,
+      reason: reasonMap[action],
+    });
+
+    await this._deliverReply({
+      openid,
+      msgId,
+      forceText: true,
+      content: `${labelMap[action]}${suffix}`,
+    });
+
+    return {
+      handled: true,
+      command: 'approval',
+      approvalId: entry.id,
+      decision: action,
     };
   }
 
@@ -763,6 +1140,12 @@ export class QQBridgeCore {
         });
       }
       return { ignored: true, reason: 'unauthorized', openid };
+    }
+
+    // Pending remote tool approval replies take precedence over commands / list replies
+    const approvalResult = await this._tryHandleApprovalReply({ openid, msgId, rawContent });
+    if (approvalResult) {
+      return approvalResult;
     }
 
     // Pure-attachment messages go through the attachment merge window
@@ -1582,6 +1965,7 @@ export class QQBridgeCore {
       antigravityConnected: this.antigravity.hasLocalServer,
       sessions: this.store.listSessions(),
       pairing: this.store.getPairingSession(),
+      pendingApprovals: this.getPendingApprovalsSnapshot(),
       transportStatus: { ...this.transportStatus },
       stats: { ...this.stats },
       recentLogs: [...this.recentLogs].reverse(),
